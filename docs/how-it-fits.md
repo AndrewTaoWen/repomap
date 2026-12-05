@@ -21,3 +21,5 @@ All front ends use the `repomap` package rather than reimplementing it. Every CL
 - On 200 injected faults: 171 of 171 caught, 99.7% of broken tests selected, median 0.6% of the suite.
 
 The roadmap for all of these is in [ROADMAP.md](../ROADMAP.md).
+
+The proposed design for TypeScript, JavaScript and React support, with its open decisions, is in [typescript-design.md](typescript-design.md).
