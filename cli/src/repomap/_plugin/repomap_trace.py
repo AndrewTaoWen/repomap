@@ -26,7 +26,9 @@ Output JSON:
              from 0, depth 1 means called from test code (or from code outside the package), parent_seq is the
              caller's row. args maps name -> {"type", "repr"}, ret is {"type", "repr"}, raised is the exception
              type that left the function, or null. self/cls keep only their type. At most REPOMAP_STEPS rows per
-             test (default 500, 0 turns call order off); REPOMAP_VALUES=0 drops args/ret; REPOMAP_REPR sets the
+             test (default 500, 0 turns call order off), or the test's own cap in REPOMAP_STEPS_FOR (a JSON
+             object of nodeid -> cap); "steps" counts every call, so it is larger than the rows kept when
+             "truncated" is true. REPOMAP_VALUES=0 drops args/ret; REPOMAP_REPR sets the
              repr length (default 300). Values come from your tests, so they can hold fixture secrets: keep the
              output local.
 """
@@ -44,6 +46,8 @@ OUT = os.environ.get("REPOMAP_OUT", "repomap.json")
 EDGES = os.environ.get("REPOMAP_EDGES") == "1"  # also record caller -> callee edges (slower)
 SAMPLES = int(os.environ.get("REPOMAP_SAMPLES", "30"))  # calls per function per test that get value summaries
 STEPS = int(os.environ.get("REPOMAP_STEPS", "500"))  # call-order rows kept per test; 0 = don't record call order
+STEPS_FOR = json.loads(os.environ.get("REPOMAP_STEPS_FOR") or "{}")  # nodeid -> its own cap ('flow run --steps')
+CALL_ORDER = bool(STEPS or any(STEPS_FOR.values()))
 VALUES = os.environ.get("REPOMAP_VALUES", "1") != "0"  # store a short repr of each call's arguments and result
 REPR_LEN = int(os.environ.get("REPOMAP_REPR", "300"))
 # reprlib cuts each piece on its own (a long string or object in the middle of a list); let every piece be as long
@@ -133,6 +137,7 @@ class Recorder:
         self.calls_out = {}  # nodeid -> {"steps", "truncated", "rows"}
         self.rows = None  # call-order rows of the running test, or None outside tests
         self.steps = 0
+        self.cap = STEPS  # the running test's cap on rows
         self.stack = []  # [code, seq] of package frames currently running, innermost last
         self.suspended = {}  # id(generator frame) -> seq, so a resumed generator continues its own row
         self.phase_seq = {"call": None, "teardown": None}  # row where the test body and teardown begin
@@ -197,7 +202,7 @@ class Recorder:
     def push(self, code, frame, names):
         """Enter a package function: add its call-order row (while under the cap) and put it on the stack."""
         seq = None
-        if self.steps < STEPS:
+        if self.steps < self.cap:
             seq = len(self.rows)
             parent = next((row_seq for _, row_seq in reversed(self.stack) if row_seq is not None), None)
             args = None
@@ -265,18 +270,21 @@ class Recorder:
         mon.register_callback(TOOL, E.PY_RETURN, self.on_return)
         mon.register_callback(TOOL, E.RAISE, self.on_raise)
         events = E.LINE | E.PY_START | E.PY_RETURN | E.RAISE
-        if STEPS:
+        if CALL_ORDER:
             mon.register_callback(TOOL, E.PY_UNWIND, self.on_unwind)
             mon.register_callback(TOOL, E.PY_YIELD, self.on_yield)
             mon.register_callback(TOOL, E.PY_RESUME, self.on_resume)
             events |= E.PY_UNWIND | E.PY_YIELD | E.PY_RESUME
         mon.set_events(TOOL, events)
 
-    def begin_test(self):
+    def begin_test(self, nodeid=None):
         self.lines = set()
         self.calls.clear()
-        if STEPS:
+        self.cap = STEPS_FOR.get(nodeid, STEPS)
+        if CALL_ORDER and self.cap:
             self.rows, self.steps, self.stack, self.suspended = [], 0, [], {}
+        else:
+            self.rows = None
         self.phase_seq = {"call": None, "teardown": None}
         mon.restart_events()
 
@@ -290,7 +298,7 @@ class Recorder:
         self.lines = None
         if self.rows is not None:
             # the same list keeps growing if teardown still runs after a failed call phase
-            self.calls_out[nodeid] = {"steps": self.steps, "truncated": self.steps > STEPS, "rows": self.rows,
+            self.calls_out[nodeid] = {"steps": self.steps, "truncated": self.steps > self.cap, "rows": self.rows,
                                       "call_seq": self.phase_seq["call"], "teardown_seq": self.phase_seq["teardown"]}
 
     @contextlib.contextmanager
@@ -326,7 +334,7 @@ def pytest_configure(config):
 
 @pytest.hookimpl(tryfirst=True)
 def pytest_runtest_setup(item):
-    REC.begin_test()
+    REC.begin_test(item.nodeid)
     info = getattr(item, "_fixtureinfo", None)
     keys = []
     for name in getattr(item, "fixturenames", ()):

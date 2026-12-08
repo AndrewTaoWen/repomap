@@ -26,6 +26,13 @@
   "use strict";
 
   const esc = s => String(s).replace(/[&<>"]/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;"})[c]);
+  // a test cut at the cap on calls kept per test: say so, with the command that keeps them all
+  function cutNotice(run, test) {
+    if (!run || !run.truncated) return "";
+    const kept = (run.rows || []).length, all = run.steps, more = Math.ceil(all / 1000) * 1000;
+    const quoted = /^[\w\/.:\-\[\]]+$/.test(test || "") ? test : `'${String(test).replaceAll("'", "'\\''")}'`;
+    return `<div class="flcut" role="note"><b>Cut short:</b> this test made ${all.toLocaleString()} calls and the recording kept the first ${kept.toLocaleString()}. To keep them all, run <code>repomap flow run ${esc(quoted)} --steps ${more}</code>, or record with a larger <code>--steps</code>.</div>`;
+  }
   const file = k => k.split(":")[0];
   const qual = k => k.slice(k.indexOf(":") + 1);
   const short = k => qual(k).replace(/\.<locals>\./g, "›");
@@ -383,13 +390,14 @@
       const test = `<label>Test <input id="fltest" ${COMBO} value="${esc(el.strip ? inTestBox() : S.test || "")}" aria-label="Test to follow"></label>`;
       const find = `<label>${el.strip ? "Find in flow" : "Function"} <input id="flfind" ${COMBO} placeholder="find a function" aria-label="Find a function and jump to its first call" value="${esc(FL.find || "")}"></label>`;
       const row = `<span class="row"><button id="flback" aria-label="Previous call">Back</button><button id="flplay" class="primary">${FL.timer ? "Pause" : "Play"}</button><button id="flnext" aria-label="Next call">Next</button></span>`;
-      const count = `<span class="note">call ${n ? step + 1 : 0} of ${n}${S.run.truncated ? " · recording stopped at the cap on steps per test" : ""}${FL.findNote ? " · " + esc(FL.findNote) : ""}</span>`;
-      if (!el.strip) el.bar.innerHTML = [test, find, row, count].join("\n        ");
+      const count = `<span class="note">call ${n ? step + 1 : 0} of ${n}${S.run.truncated ? " recorded" : ""}${FL.findNote ? " · " + esc(FL.findNote) : ""}</span>`;
+      const cut = cutNotice(S.run, S.test);
+      if (!el.strip) el.bar.innerHTML = [test, find, row, count, cut].join("\n        ");
       else {
         // stepping doesn't touch the Test box
         const box = el.bar.querySelector("#fltest");
         if (!box) el.bar.innerHTML = test; else if (document.activeElement !== box) box.value = inTestBox();
-        el.strip.innerHTML = `${row}${count}<span class="note flshown" title="${esc(S.test)}">Showing ${esc(shownName(S.test))}</span>${find}`;
+        el.strip.innerHTML = `${row}${count}<span class="note flshown" title="${esc(S.test)}">Showing ${esc(shownName(S.test))}</span>${find}${cut}`;
       }
       style(step);
     }
@@ -520,6 +528,6 @@
       get current() { return FL.cache && FL.cache.steps.length ? FL.cache.steps[Math.min(FL.step, FL.cache.steps.length - 1)].unit : null; }};
   }
 
-  window.RepomapFlow = {create, legend, flowSteps, flowLayout, splitItems, valueHtml,
+  window.RepomapFlow = {create, legend, cutNotice, flowSteps, flowLayout, splitItems, valueHtml,
     util: {esc, file, qual, short, pageKey, unitOf, showVal, tidy, clip, reduceMotion, combo, createMenu, shortTest}};
 })();

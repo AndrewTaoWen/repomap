@@ -1002,7 +1002,7 @@ function styleReplay() {
   $("#rgbar").innerHTML = `<label>Test <input id="rptest" list="rptests" value="${esc(RP.test || "")}" aria-label="Test to replay"></label>
     <datalist id="rptests">${RP.tests.map(([name]) => `<option value="${esc(name)}">`).join("")}</datalist>
     <span class="row"><button id="rpback" aria-label="Previous call">Back</button><button id="rpplay" class="primary">${RP.timer ? "Pause" : "Play"}</button><button id="rpnext" aria-label="Next call">Next</button></span>
-    <span class="note">call ${rows.length ? step + 1 : 0} of ${rows.length}${truncated ? " · recording stopped here (the cap on steps per test)" : ""}</span>`;
+    <span class="note">call ${rows.length ? step + 1 : 0} of ${rows.length}${truncated ? " recorded" : ""}</span>${RepomapFlow.cutNotice(RP.run, RP.test)}`;
   if (!rows.length) { $("#rpstep").innerHTML = `<span class="note">This test called nothing in the package.</span>`; d3.select("#rptree").selectAll("*").remove(); return; }
   const r = rows[step], caller = r.parent_seq === null || r.parent_seq === undefined ? "the test" : shortCall(rows[r.parent_seq].function);
   const args = Object.entries(r.args || {}).map(([name, v]) => `${esc(name)}=<span class="val">${esc(showVal(v))}</span>`).join(", ");

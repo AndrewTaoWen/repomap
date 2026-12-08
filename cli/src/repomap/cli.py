@@ -43,7 +43,7 @@
 
 Run from the repo root. Needs Python 3.12+ in the interpreter that runs the tests.
 """
-import argparse, ast, hashlib, json, os, re, subprocess, sys, tempfile, time
+import argparse, ast, hashlib, json, os, re, shlex, subprocess, sys, tempfile, time
 from collections import defaultdict
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -125,7 +125,8 @@ def trace(m, test_args, out, plugin=None, extra_env=None):
                                                         os.environ.get("PYTHONPATH", "")]),
            "REPOMAP_ROOT": m["package"], "REPOMAP_OUT": str(out), "REPOMAP_EDGES": "1",
            "REPOMAP_STEPS": str(opts.get("steps", 500)), "REPOMAP_VALUES": "1" if opts.get("values", True) else "0",
-           "REPOMAP_REPR": str(opts.get("repr_len", 300)), **(extra_env or {})}
+           "REPOMAP_REPR": str(opts.get("repr_len", 300)), "REPOMAP_STEPS_FOR": json.dumps(opts.get("steps_for") or {}),
+           **(extra_env or {})}
     cmd = [m["python"], "-m", "pytest", "-q", "-p", "no:cacheprovider", "-p", "no:randomly", "-o", "addopts=",
            "-p", "repomap_trace", *(["-p", plugin] if plugin else []), *test_args]
     p = subprocess.run(cmd, env=env, capture_output=True, text=True)
@@ -215,6 +216,8 @@ def record(a):
     m = dict(package=a.package.rstrip("/"), tests=a.tests, python=a.python, commit=worktree_snapshot(),
              trace_opts=dict(steps=getattr(a, "steps", 500), values=not getattr(a, "no_values", False),
                              repr_len=getattr(a, "repr_len", 300)))
+    if getattr(a, "steps_for", None):  # caps raised for single tests with 'flow run --steps'
+        m["trace_opts"]["steps_for"] = a.steps_for
     t0 = time.time()
     with tempfile.TemporaryDirectory() as td:
         raw = trace(m, [a.tests], Path(td) / "map.json")
@@ -619,7 +622,7 @@ def graph_update(args):
         opts = memory.get("trace_opts", {})
         record(argparse.Namespace(package=memory["package"], tests=memory["tests"], python=memory["python"], quiet=True, keep=True,
                                   steps=opts.get("steps", 500), no_values=not opts.get("values", True),
-                                  repr_len=opts.get("repr_len", 300)))
+                                  repr_len=opts.get("repr_len", 300), steps_for=opts.get("steps_for")))
         did = "full re-trace (" + "; ".join(plan["reasons"]) + ")"
     elif stale:
         refreshed = refresh(argparse.Namespace(diff=None, by_file=False, quiet=True))
@@ -880,11 +883,38 @@ def flow_functions():
     return out
 
 
+def raise_cap(test, steps):
+    """'flow run TEST --steps N': re-run one test keeping its first N calls in order, and keep that cap for this test
+    whenever it is traced again (refresh, a full re-trace from 'graph update')."""
+    from . import graph
+    m = load()
+    if test not in m["tests_map"]:
+        sys.exit(f"{test} is not in the recording. 'repomap flow tests' lists the recorded tests.")
+    m.setdefault("trace_opts", {}).setdefault("steps_for", {})[test] = steps
+    with tempfile.TemporaryDirectory() as td:
+        raw = trace(m, [test], Path(td) / "map.json")
+    run = raw.get("calls", {}).get(test)
+    if run is None:
+        sys.exit(f"Could not re-run {test}:\n" + "\n".join(raw["output"].splitlines()[-8:]))
+    save(m)
+    calls = load_calls()
+    calls[test] = run
+    save_calls(calls)
+    if graph.DB.exists():
+        db = graph.connect()
+        with db:
+            graph.put_test_run(db, test, run)
+
+
 def flow(a):
     """'repomap flow': the Flow view's data for editors. tests: recorded tests and their call counts; run TEST: that
     test's calls in order with the values; functions: where each recorded function is and which tests call it."""
     if a.action == "run" and not a.test:
         sys.exit("repomap flow run needs a test, e.g. tests/test_app.py::test_add_task")
+    if a.steps is not None:
+        if a.action != "run":
+            sys.exit("--steps goes with 'repomap flow run TEST'")
+        raise_cap(a.test, a.steps)
     result = {"tests": ui_replay, "functions": flow_functions}.get(a.action, lambda: ui_replay(a.test))()
     if result is None:
         sys.exit("No code graph yet. Run 'repomap record', then 'repomap graph update'.")
@@ -894,7 +924,7 @@ def flow(a):
         print(json.dumps(result, separators=(",", ":")))
     elif a.action == "tests":
         for name, count, cut in result:
-            print(f"{count:5} calls  {name}{'  (cut at the cap)' if cut else ''}")
+            print(f"{count:5} calls  {name}{'  (cut at the cap: flow run TEST --steps N keeps more)' if cut else ''}")
     elif a.action == "functions":
         for f in result:
             print(f"{f['path']}:{f['start']}  {f['key'].split(':', 1)[1]}  in {len(f['tests'])} tests, e.g. {f['tests'][0]}")
@@ -902,6 +932,10 @@ def flow(a):
         for row in result["rows"]:
             phase = "setup " if result["call_seq"] is not None and row["seq"] < result["call_seq"] else ""
             print(f"{row['seq'] + 1:4} {phase}{'  ' * row['depth']}{row['function'].split(':', 1)[1]}")
+        if result["truncated"]:
+            more = -(-result["steps"] // 1000) * 1000
+            print(f"Cut short: the test made {result['steps']} calls and the recording kept the first "
+                  f"{len(result['rows'])}. To keep them all: repomap flow run {shlex.quote(a.test)} --steps {more}")
 
 
 def call(a):
@@ -1103,6 +1137,8 @@ def main():
     fl = sub.add_parser("flow", help="the Flow view's data for editors: recorded tests, one test's calls, functions")
     fl.add_argument("action", choices=["tests", "run", "functions"])
     fl.add_argument("test", nargs="?", default=None, help="run: the test to show")
+    fl.add_argument("--steps", type=int, default=None, metavar="N", help="run: re-run the test keeping its first N "
+                    "calls (the recording keeps 500 per test), and keep N for this test from now on")
     fl.add_argument("--json", action="store_true")
     c = sub.add_parser("call", help="trace one function call with values you give, to follow in the Flow view")
     c.add_argument("expression", nargs="?", help="MODULE:EXPRESSION, e.g. \"taskboard.forms:parse_due('next week', "
