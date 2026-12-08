@@ -215,6 +215,8 @@ def record(a):
     m = dict(package=a.package.rstrip("/"), tests=a.tests, python=a.python, commit=worktree_snapshot(),
              trace_opts=dict(steps=getattr(a, "steps", 500), values=not getattr(a, "no_values", False),
                              repr_len=getattr(a, "repr_len", 300)))
+    if getattr(a, "hide_tests", False):
+        m["hide_tests"] = True
     t0 = time.time()
     with tempfile.TemporaryDirectory() as td:
         raw = trace(m, [a.tests], Path(td) / "map.json")
@@ -328,10 +330,17 @@ def tests_for(m, keys, by_file):
     return out
 
 
-def callers_of(m, keys, depth=2):
+def hiding_tests(m, hide_tests=None):
+    """Whether to leave in-package test code out of callers: the command's choice, else 'record --hide-tests'."""
+    return m.get("hide_tests", False) if hide_tests is None else hide_tests
+
+
+def callers_of(m, keys, depth=2, hide_tests=None):
+    from .graph import is_test_code
+    hide = hiding_tests(m, hide_tests)
     up = defaultdict(set)
     for caller, callee in m["edges"]:
-        if caller != "<test>" and caller != callee:
+        if caller != "<test>" and caller != callee and not (hide and is_test_code(caller)):
             up[callee].add(caller)
     seen, frontier, layers = set(keys), set(keys), []
     for _ in range(depth):
@@ -344,7 +353,7 @@ def callers_of(m, keys, depth=2):
     return layers
 
 
-def compute_impact(m, targets=(), diff=None, use_diff=True, depth=2):
+def compute_impact(m, targets=(), diff=None, use_diff=True, depth=2, hide_tests=None):
     """The impact of named targets, or of the working-tree diff against the memory's snapshot (or REV)."""
     t0 = time.time()
     unmatched = []
@@ -359,7 +368,7 @@ def compute_impact(m, targets=(), diff=None, use_diff=True, depth=2):
     tests = set().union(*per_key.values()) if per_key else set()
     for tf in test_files:
         tests |= {t for t in m["tests_map"] if t.startswith(tf)} or {tf}
-    layers = callers_of(m, {k for k in keys if not k.endswith(">")}, depth)
+    layers = callers_of(m, {k for k in keys if not k.endswith(">")}, depth, hide_tests)
     unknown = sorted(k for k in keys if not per_key.get(k) and not k.endswith(">"))
     stale = sorted(f for f, h in m["hashes"].items() if file_hash(f) != h)
     return dict(source=source, changed=sorted(keys), changed_tests={k: len(v) for k, v in per_key.items()},
@@ -368,7 +377,7 @@ def compute_impact(m, targets=(), diff=None, use_diff=True, depth=2):
                 seconds=round(time.time() - t0, 2))
 
 
-def compute_graph_impact(memory, targets=(), diff=None, level="function", cutoff=None):
+def compute_graph_impact(memory, targets=(), diff=None, level="function", cutoff=None, hide_tests=None):
     """Impact from the code graph: tests (closest first), downstream code with confidence, public functions
     at risk, and changed or affected code no test runs. Targets may name functions no test runs, too."""
     from . import graph
@@ -392,6 +401,10 @@ def compute_graph_impact(memory, targets=(), diff=None, level="function", cutoff
         keys, test_files = changed_targets(memory, diff)
         source = f"changes since {(diff or memory.get('commit') or 'HEAD')[:10]}"
     res = graph.impact(db, keys, level=level, **({"cutoff": cutoff} if cutoff is not None else {}))
+    if hiding_tests(memory, hide_tests):  # tests are still picked through test code; it is only not listed
+        res["downstream"] = [dot for dot in res["downstream"] if not graph.is_test_code(dot["key"])]
+        res["public"] = [key for key in res["public"] if not graph.is_test_code(key)]
+        res["untested"] = [key for key in res["untested"] if not graph.is_test_code(key)]
     have = {test["test"] for test in res["tests"]}
     for test_file in sorted(test_files):  # an edited test file: run its tests
         res["tests"] += [dict(test=test, reason="test file changed", depth=None, confidence=1.0)
@@ -450,10 +463,10 @@ def show_graph_impact(memory, res):
 def impact(a):
     m = load()
     if a.graph:
-        res = compute_graph_impact(m, a.targets if not a.diff_given else (), a.diff, a.level, a.cutoff)
+        res = compute_graph_impact(m, a.targets if not a.diff_given else (), a.diff, a.level, a.cutoff, a.hide_tests)
         print(json.dumps(res, indent=1)) if a.json else show_graph_impact(m, res)
         return
-    res = compute_impact(m, a.targets if not a.diff_given else (), a.diff, depth=a.depth)
+    res = compute_impact(m, a.targets if not a.diff_given else (), a.diff, depth=a.depth, hide_tests=a.hide_tests)
     keys, test_files, tests, unknown, stale = (set(res["changed"]), res["test_files"], set(res["tests"]),
                                                res["untested"], res["files_changed_since_record"])
     layers, source = [set(l) for l in res["callers"]], res["source"]
@@ -619,7 +632,7 @@ def graph_update(args):
         opts = memory.get("trace_opts", {})
         record(argparse.Namespace(package=memory["package"], tests=memory["tests"], python=memory["python"], quiet=True, keep=True,
                                   steps=opts.get("steps", 500), no_values=not opts.get("values", True),
-                                  repr_len=opts.get("repr_len", 300)))
+                                  repr_len=opts.get("repr_len", 300), hide_tests=memory.get("hide_tests", False)))
         did = "full re-trace (" + "; ".join(plan["reasons"]) + ")"
     elif stale:
         refreshed = refresh(argparse.Namespace(diff=None, by_file=False, quiet=True))
@@ -775,6 +788,7 @@ def cell(fidx, key):
 def ui_data(m):
     """Everything the map page needs, indexed so the browser can work out impact by itself
     (same rules as `impact`: a function's tests are those that ran any line of it)."""
+    from .graph import is_test_code
     tests = sorted(m["tests_map"])
     tix = {t: i for i, t in enumerate(tests)}
     by_file = lines_index(m)
@@ -806,6 +820,7 @@ def ui_data(m):
                 commit=(m.get("commit") or "")[:10], recorded=m.get("recorded"),
                 tests=[[t, m["tests_map"][t]["outcome"]] for t in tests],
                 fns=[[k, s_, e, sorted(t)] for k, s_, e, t in fns], vals=vals, edges=edges, stale=stale,
+                test_code=[i for i, (k, *_) in enumerate(fns) if is_test_code(k)], hide_tests=hiding_tests(m),
                 graph=ui_graph(fidx))
 
 
@@ -1065,6 +1080,8 @@ def main():
                    help="call-order rows kept per test in .repomap/calls.json (0 = don't record call order)")
     r.add_argument("--no-values", action="store_true", help="don't store argument and return values per call")
     r.add_argument("--repr-len", type=int, default=300, help="characters kept of each stored value (default 300)")
+    r.add_argument("--hide-tests", action="store_true", help="leave test code inside the package (tests/ folders, "
+                   "test_*.py) out of callers in impact and the page, by default")
     r.add_argument("--json", action="store_true")
     i = sub.add_parser("impact")
     i.add_argument("targets", nargs="*")
@@ -1075,6 +1092,8 @@ def main():
     i.add_argument("--level", choices=("line", "function", "class", "module", "file"), default="function",
                    help="with --graph: roll the result up to this level")
     i.add_argument("--cutoff", type=float, default=None, help="with --graph: lowest confidence to report (0.3)")
+    i.add_argument("--hide-tests", action=argparse.BooleanOptionalAction, default=None,
+                   help="leave test code inside the package out of callers and downstream code (default: as recorded)")
     i.add_argument("--json", action="store_true")
     f = sub.add_parser("refresh")
     f.add_argument("--diff", nargs="?", const=None, default=None)

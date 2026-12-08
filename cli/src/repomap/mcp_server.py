@@ -61,7 +61,7 @@ def friendly(fn):
 @server.tool(annotations=READ)
 @friendly
 def impact(targets: list[str] | None = None, diff_rev: str | None = None, depth: int = 2, graph: bool = False,
-           level: str = "function") -> dict:
+           level: str = "function", hide_tests: bool | None = None) -> dict:
     """What a change reaches, and which tests to run for it.
 
     targets: function names (or parts of names, e.g. "Range.range_for_length") or "path/to/file.py:LINE".
@@ -76,14 +76,15 @@ def impact(targets: list[str] | None = None, diff_rev: str | None = None, depth:
     every test that runs changed code, closest first, then tests that only run dependent code with a confidence;
     'downstream' is code that may now behave differently (confidence, next hop, seen in tests or only in
     source); 'public' the package functions at risk; 'untested' the affected code no test runs. level rolls the
-    result up to line, function, class, module or file."""
+    result up to line, function, class, module or file. hide_tests leaves test code that sits inside the package
+    (tests/ folders, test_*.py) out of callers and downstream code; by default, as 'record --hide-tests' chose."""
     m = memory()
     if graph:
-        res = cli.compute_graph_impact(m, targets or (), diff_rev, level)
+        res = cli.compute_graph_impact(m, targets or (), diff_rev, level, hide_tests=hide_tests)
         selected = [test["test"] for test in res["tests"] if test["confidence"] == 1.0]
         res["pytest_command"] = (f"{m['python']} -m pytest -q " + " ".join(selected)) if selected else None
         return res
-    res = cli.compute_impact(m, targets or (), diff_rev, depth=max(1, min(depth, 6)))
+    res = cli.compute_impact(m, targets or (), diff_rev, depth=max(1, min(depth, 6)), hide_tests=hide_tests)
     res["pytest_command"] = (f"{m['python']} -m pytest -q " + " ".join(res["tests"])) if res["tests"] else None
     return res
 
@@ -103,13 +104,14 @@ def tests_for(location: str) -> dict:
 
 @server.tool(annotations=READ)
 @friendly
-def callers(function: str, depth: int = 2) -> dict:
-    """Who calls a function (direct callers, then their callers, up to depth levels) and what it calls itself."""
+def callers(function: str, depth: int = 2, hide_tests: bool | None = None) -> dict:
+    """Who calls a function (direct callers, then their callers, up to depth levels) and what it calls itself.
+    hide_tests leaves test code inside the package out (by default, as 'record --hide-tests' chose)."""
     m = memory()
     unmatched = []
     keys = cli.resolve(m, [function], unmatched)
     callees = sorted({e for c, e in m["edges"] if c in keys and e != c})
-    return {"functions": sorted(keys), "callers": [sorted(l) for l in cli.callers_of(m, keys, max(1, min(depth, 6)))],
+    return {"functions": sorted(keys), "callers": [sorted(l) for l in cli.callers_of(m, keys, max(1, min(depth, 6)), hide_tests)],
             "calls": callees, "unmatched": unmatched}
 
 
