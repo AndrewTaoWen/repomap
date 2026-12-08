@@ -41,6 +41,7 @@ def test_query_gaps_filters(shop):
 def test_refresh_json(shop):
     p = shop / "src/shopkit/discounts.py"
     p.write_text(p.read_text().replace("item_count >= 10", "item_count > 10"))
-    r = json.loads(repomap(shop, "refresh", "--json"))  # every test that runs code in discounts.py
-    assert r["retraced"] == 8 and r["changed_files"] == ["src/shopkit/discounts.py"]
+    picked = json.loads(repomap(shop, "impact", "--json"))["tests"]
+    r = json.loads(repomap(shop, "refresh", "--json"))  # the tests that run bulk_discount, as impact picks
+    assert r["retraced"] == len(picked) == 5 and r["changed_files"] == ["src/shopkit/discounts.py"]
     assert json.loads(repomap(shop, "status", "--json"))["changed_files"] == []
