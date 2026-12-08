@@ -280,6 +280,18 @@ def changed_targets(m, rev):
     return keys, test_files
 
 
+def in_source(m, name):
+    """Functions no test ran (so not in the memory) whose name is name, read from the package's source: code that
+    only runs in other processes, like a function Spark runs as a UDF."""
+    found = []
+    for path in package_files(m):
+        text = Path(path).read_text(errors="replace")
+        if name.split(".")[-1] in text:
+            rel = path[len(m["prefix"]):]
+            found += [f"{rel}:{q}" for _, _, q in functions(text) if q == name or q.endswith("." + name)]
+    return found
+
+
 def resolve(m, targets, unmatched=None):
     """Function names, partial names or path.py:LINE -> memory keys. Names that match nothing go to unmatched."""
     keys = set()
@@ -291,7 +303,7 @@ def resolve(m, targets, unmatched=None):
             keys.add(f"{path[len(m['prefix']):]}:{q or '<module level>'}")
             continue
         found = [k for k in m["functions"] if k.endswith(":" + t) or k.endswith("." + t)] or \
-                [k for k in m["functions"] if t in k]
+                [k for k in m["functions"] if t in k] or in_source(m, t)
         if not found:
             if unmatched is None:
                 print(f"  (nothing in memory matches {t!r})")
@@ -356,6 +368,12 @@ def compute_impact(m, targets=(), diff=None, use_diff=True, depth=2):
         source = f"changes since {(diff or m.get('commit') or 'HEAD')[:10]}"
     by_file = lines_index(m)
     per_key = tests_for(m, keys, by_file)
+    # functions Spark runs in its worker processes (udf(f), rdd.map(f)): the tracer never sees them there, so add
+    # the tests of the code that hands them to Spark or calls the UDF
+    from .workers import worker_functions
+    shipped = worker_functions(m, {k for k in keys if not k.endswith(">")})
+    for key, users in shipped.items():
+        per_key[key] = set(per_key.get(key, ())).union(*tests_for(m, users, by_file).values())
     tests = set().union(*per_key.values()) if per_key else set()
     for tf in test_files:
         tests |= {t for t in m["tests_map"] if t.startswith(tf)} or {tf}
@@ -365,6 +383,7 @@ def compute_impact(m, targets=(), diff=None, use_diff=True, depth=2):
     return dict(source=source, changed=sorted(keys), changed_tests={k: len(v) for k, v in per_key.items()},
                 test_files=sorted(test_files), callers=[sorted(l) for l in layers], tests=sorted(tests),
                 untested=unknown, unmatched=unmatched, files_changed_since_record=stale,
+                in_spark_workers={key: sorted(users) for key, users in shipped.items()},
                 seconds=round(time.time() - t0, 2))
 
 
@@ -393,6 +412,14 @@ def compute_graph_impact(memory, targets=(), diff=None, level="function", cutoff
         source = f"changes since {(diff or memory.get('commit') or 'HEAD')[:10]}"
     res = graph.impact(db, keys, level=level, **({"cutoff": cutoff} if cutoff is not None else {}))
     have = {test["test"] for test in res["tests"]}
+    from .workers import worker_functions
+    shipped = worker_functions(memory, keys)
+    by_file = lines_index(memory)
+    for key, users in sorted(shipped.items()):  # code Spark runs in its workers: the tests of the code that uses it
+        for test in sorted(set().union(*tests_for(memory, users, by_file).values()) - have):
+            res["tests"].append(dict(test=test, reason="uses it through Spark", depth=None, confidence=1.0))
+            have.add(test)
+    res["in_spark_workers"] = {key: sorted(users) for key, users in shipped.items()}
     for test_file in sorted(test_files):  # an edited test file: run its tests
         res["tests"] += [dict(test=test, reason="test file changed", depth=None, confidence=1.0)
                          for test in sorted(memory["tests_map"]) if test.startswith(test_file) and test not in have]
@@ -472,6 +499,11 @@ def impact(a):
         print(f"  {k}  ({len(per_key.get(k, ()))} tests)")
     for tf in sorted(test_files):
         print(f"  {tf}  (test file)")
+    if res["in_spark_workers"]:
+        print("\nRuns in Spark's worker processes, where tests aren't traced; counted with the tests of the code "
+              "that uses it there:")
+        for key, users in res["in_spark_workers"].items():
+            print(f"  {key.split(':', 1)[1]}  <- {', '.join(user.split(':', 1)[1] for user in users) or 'module code'}")
     if layers:
         print("\nCallers (pieces that depend on it):")
         for i, l in enumerate(layers, 1):
