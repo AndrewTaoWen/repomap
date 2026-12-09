@@ -133,7 +133,9 @@ def trace(m, test_args, out, plugin=None, extra_env=None):
     opts = m.get("trace_opts", {})
     env = {**os.environ, "PYTHONPATH": os.pathsep.join([str(Path(m["package"]).parent), str(PLUGIN),
                                                         os.environ.get("PYTHONPATH", "")]),
-           "REPOMAP_ROOT": m["package"], "REPOMAP_OUT": str(out), "REPOMAP_EDGES": "1",
+           "REPOMAP_ROOT": str(Path(m["package"]).resolve()), "REPOMAP_OUT": str(out), "REPOMAP_EDGES": "1",
+           # processes the tests start (Spark workers, subprocesses) trace themselves into this folder
+           "REPOMAP_WORKER_DIR": str((Path(out).parent / "workers").resolve()) if opts.get("subprocesses", True) else "",
            "REPOMAP_STEPS": str(opts.get("steps", 500)), "REPOMAP_VALUES": "1" if opts.get("values", True) else "0",
            "REPOMAP_REPR": str(opts.get("repr_len", 300)), "REPOMAP_TRUST_REPR": ",".join(opts.get("trust_repr", [])),
            "REPOMAP_STEPS_FOR": json.dumps(opts.get("steps_for") or {}),
@@ -228,6 +230,7 @@ def record(a):
     m = dict(package=a.package.rstrip("/"), tests=paths[0] if len(paths) == 1 else paths, python=a.python,
              commit=worktree_snapshot(),
              trace_opts=dict(steps=getattr(a, "steps", 500), values=not getattr(a, "no_values", False),
+                             subprocesses=not getattr(a, "no_subprocesses", False),
                              repr_len=getattr(a, "repr_len", 300), trust_repr=getattr(a, "trust_repr", None) or []))
     if getattr(a, "steps_for", None):  # caps raised for single tests with 'flow run --steps'
         m["trace_opts"]["steps_for"] = a.steps_for
@@ -727,7 +730,8 @@ def graph_update(args):
                                   python=memory["python"], quiet=True, keep=True,
                                   steps=opts.get("steps", 500), no_values=not opts.get("values", True),
                                   repr_len=opts.get("repr_len", 300), trust_repr=opts.get("trust_repr", []),
-                                  hide_tests=memory.get("hide_tests", False), steps_for=opts.get("steps_for")))
+                                  hide_tests=memory.get("hide_tests", False), steps_for=opts.get("steps_for"),
+                                  no_subprocesses=not opts.get("subprocesses", True)))
         did = "full re-trace (" + "; ".join(plan["reasons"]) + ")"
     elif stale:
         refreshed = refresh(argparse.Namespace(diff=None, by_file=False, quiet=True))
@@ -1208,6 +1212,8 @@ def main():
                    help="call-order rows kept per test in .repomap/calls.json (0 = don't record call order)")
     r.add_argument("--no-values", action="store_true", help="don't store argument and return values per call")
     r.add_argument("--repr-len", type=int, default=300, help="characters kept of each stored value (default 300)")
+    r.add_argument("--no-subprocesses", action="store_true", help="don't trace the Python processes the tests start "
+                   "(Spark's workers, subprocesses): only the test process")
     r.add_argument("--trust-repr", action="append", default=[], metavar="PATTERN",
                    help="let classes matching 'module.Qual' (wildcards allowed, e.g. 'mypkg.*') show their own __repr__ "
                         "in stored values; others outside the standard library are stored as '<Type object at 0x...>'")
