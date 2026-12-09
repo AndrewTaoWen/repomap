@@ -14,7 +14,7 @@ function that holds it, as on the map page.
   changes      commits in the git window that edited its lines
   pace         slow (many dependents, unchanged in the window), fast (changed 2+ times) or ordinary
 """
-import json, os, subprocess
+import json, os, re, subprocess
 from collections import defaultdict
 from pathlib import Path
 
@@ -44,6 +44,74 @@ def closure(start, neighbours):
                 seen.add(nxt)
                 todo.append(nxt)
     return seen
+
+
+def reach_counts(neighbours):
+    """{node: len(closure(node, neighbours))} for every node at once. Nodes that reach each other (a cycle) share
+    what they reach, so it works on those groups: each group's reach is a bit set built from the groups below it.
+    PySpark has 25,000 functions, where one closure per function took seconds."""
+    nodes = set(neighbours) | {n for targets in neighbours.values() for n in targets}
+    # Tarjan's strongly connected components, without recursion; components come out callees first
+    index, low, on_stack, stack, components, group_of = {}, {}, set(), [], [], {}
+    counter = 0
+    for root in sorted(nodes):
+        if root in index:
+            continue
+        work = [(root, iter(sorted(neighbours.get(root, ()))))]
+        index[root] = low[root] = counter
+        counter += 1
+        stack.append(root)
+        on_stack.add(root)
+        while work:
+            node, targets = work[-1]
+            advanced = False
+            for nxt in targets:
+                if nxt not in index:
+                    index[nxt] = low[nxt] = counter
+                    counter += 1
+                    stack.append(nxt)
+                    on_stack.add(nxt)
+                    work.append((nxt, iter(sorted(neighbours.get(nxt, ())))))
+                    advanced = True
+                    break
+                if nxt in on_stack:
+                    low[node] = min(low[node], index[nxt])
+            if advanced:
+                continue
+            work.pop()
+            if work:
+                low[work[-1][0]] = min(low[work[-1][0]], low[node])
+            if low[node] == index[node]:
+                members = []
+                while True:
+                    member = stack.pop()
+                    on_stack.discard(member)
+                    members.append(member)
+                    if member == node:
+                        break
+                for member in members:
+                    group_of[member] = len(components)
+                components.append(members)
+    bit = {node: 1 << number for number, node in enumerate(sorted(nodes))}
+    own, below = [], []
+    for number, members in enumerate(components):  # callees' groups always come before their callers'
+        bits = 0
+        for member in members:
+            bits |= bit[member]
+        under = 0
+        for member in members:
+            for nxt in neighbours.get(member, ()):
+                other = group_of[nxt]
+                if other != number:
+                    under |= own[other] | below[other]
+        own.append(bits)
+        below.append(under)
+    counts = {}
+    for node in nodes:
+        number = group_of[node]
+        inside = own[number] & ~bit[node] if len(components[number]) > 1 else 0
+        counts[node] = (inside | below[number]).bit_count()
+    return counts
 
 
 def call_maps(db):
@@ -76,9 +144,28 @@ def traced_reach(db):
     return reach
 
 
+def read_blobs(specs, cwd="."):
+    """{'REV:PATH': text} for many file versions through one 'git cat-file --batch'; missing ones are left out."""
+    if not specs:
+        return {}
+    out = subprocess.run(["git", "cat-file", "--batch"], cwd=cwd, input="\n".join(specs).encode() + b"\n",
+                         capture_output=True).stdout
+    texts, at = {}, 0
+    for spec in specs:
+        end = out.index(b"\n", at)
+        header = out[at:end].split()
+        at = end + 1
+        if len(header) < 3 or header[1] != b"blob":  # "<spec> missing", or not a file
+            continue
+        size = int(header[2])
+        texts[spec] = out[at:at + size].decode("utf-8", errors="replace")
+        at += size + 1
+    return texts
+
+
 def git_changes(db, since=DEFAULT_SINCE, cwd="."):
     """(unit -> commits that edited it, commits looked at). since=None reads all history."""
-    from .cli import functions, func_at
+    from .cli import functions
     meta = dict(db.execute("SELECT key, value FROM meta"))
     package = Path(cwd, meta.get("package") or ".").resolve()
 
@@ -91,34 +178,43 @@ def git_changes(db, since=DEFAULT_SINCE, cwd="."):
     base = os.path.relpath(package.parent, top)
     strip = "" if base == "." else base.rstrip("/") + "/"
     window = [f"--since={since}"] if since else []
-    commits = git("log", "--format=%H", *window, "--", os.path.relpath(package, top)).split()
+    scope = os.path.relpath(package, top)
+    # one 'git log -p' for every commit's hunks, then one 'git cat-file --batch' for every file version they touch:
+    # two git processes in all, instead of two per commit and file (PySpark: 1,289 git runs)
+    log = git("log", "--format=commit %H", "--no-renames", "-U0", *window, "--", scope)
+    commits, hunks = [], {}  # hunks: sha -> path -> (old lines, new lines)
+    old_path = new_path = None
+    for line in log.splitlines():
+        if re.fullmatch(r"commit [0-9a-f]{40,64}", line):
+            commits.append(line[7:])
+            hunks[commits[-1]] = defaultdict(lambda: ([], []))
+            old_path = new_path = None
+        elif line.startswith("--- "):
+            old_path = line[6:] if line.startswith("--- a/") else None
+        elif line.startswith("+++ "):
+            new_path = line[6:] if line.startswith("+++ b/") else None
+        elif line.startswith("@@") and commits:
+            old, new = line.split()[1:3]
+            for side, spec, path in ((0, old[1:], old_path), (1, new[1:], new_path)):
+                if path and path.endswith(".py") and path.startswith(strip):
+                    start, _, count = spec.partition(",")
+                    count = int(count) if count else 1
+                    hunks[commits[-1]][path][side].extend(range(int(start), int(start) + max(count, 1)))
+    wanted = sorted({f"{rev}:{path}" for sha, by_path in hunks.items() for path, (old_lines, new_lines) in by_path.items()
+                     for rev, lines in ((f"{sha}^", old_lines), (sha, new_lines)) if lines})
+    sources = read_blobs(wanted, cwd)
     changes = defaultdict(set)
-    for sha in commits:
-        patch = git("show", "--format=", "--no-renames", "-U0", sha, "--", os.path.relpath(package, top))
-        hunks = defaultdict(lambda: ([], []))  # path -> (old lines, new lines)
-        old_path = new_path = None
-        for line in patch.splitlines():
-            if line.startswith("--- "):
-                old_path = line[6:] if line.startswith("--- a/") else None
-            elif line.startswith("+++ "):
-                new_path = line[6:] if line.startswith("+++ b/") else None
-            elif line.startswith("@@"):
-                old, new = line.split()[1:3]
-                for side, spec, path in ((0, old[1:], old_path), (1, new[1:], new_path)):
-                    if path and path.endswith(".py"):
-                        start, _, count = spec.partition(",")
-                        count = int(count) if count else 1
-                        hunks[path][side].extend(range(int(start), int(start) + max(count, 1)))
-        for path, (old_lines, new_lines) in hunks.items():
-            if not path.startswith(strip):
-                continue
+    for sha, by_path in hunks.items():
+        for path, (old_lines, new_lines) in by_path.items():
             rel = path[len(strip):]
             for rev, lines in ((f"{sha}^", old_lines), (sha, new_lines)):
                 if not lines:
                     continue
-                spans = functions(git("show", f"{rev}:{path}"))
+                owner = {}  # line -> innermost function: spans are sorted so inner ones come later and win
+                for start, end, qualname in functions(sources.get(f"{rev}:{path}", "")):
+                    owner.update(dict.fromkeys(range(start, end + 1), qualname))
                 for number in lines:
-                    qualname = func_at(spans, number)
+                    qualname = owner.get(number)
                     changes[unit(f"{rel}:{qualname}" if qualname else f"{rel}:<module>")].add(sha)
     return changes, len(commits)
 
@@ -152,13 +248,14 @@ def metrics(db, memory=None, since=DEFAULT_SINCE, cwd="."):
         calls[unit(key)] += info.get("calls", 0)
     reach = traced_reach(db)
     changes, commits = git_changes(db, since, cwd)
+    dependents, source_reach = reach_counts(callers), reach_counts(callees)
     rows = []
     for key in sorted(kinds):
         kind, traced = kinds[key]
-        downstream = reach.get(key, set()) if traced else closure(key, callees)
+        downstream = len(reach.get(key, ())) if traced else source_reach.get(key, 0)
         rows.append(dict(key=key, kind=kind, tested=traced, references=len(references[key]),
                          references_from_tests=len(from_tests[key]),
-                         dependents=len(closure(key, callers)), reach=len(downstream),
+                         dependents=dependents.get(key, 0), reach=downstream,
                          reach_from="tests" if traced else "source", tests=len(tests[key]), calls=calls[key],
                          changes=len(changes.get(key, ()))))
     with_dependents = sorted(row["dependents"] for row in rows if row["dependents"])
