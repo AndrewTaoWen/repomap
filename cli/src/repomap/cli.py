@@ -119,6 +119,16 @@ def save(m):
     MEM.write_text(json.dumps(m, separators=(",", ":")))
 
 
+def test_paths(m):
+    """The test paths a recording ran: one path (stored as a string, as before) or several."""
+    return [m["tests"]] if isinstance(m["tests"], str) else list(m["tests"])
+
+
+def selection(m):
+    """The pytest arguments that pick the recorded tests: the test paths, then -k if one was given."""
+    return [*test_paths(m), *(["-k", m["keyword"]] if m.get("keyword") else [])]
+
+
 def trace(m, test_args, out, plugin=None, extra_env=None):
     opts = m.get("trace_opts", {})
     env = {**os.environ, "PYTHONPATH": os.pathsep.join([str(Path(m["package"]).parent), str(PLUGIN),
@@ -213,14 +223,18 @@ def save_calls(calls):
 
 
 def record(a):
-    m = dict(package=a.package.rstrip("/"), tests=a.tests, python=a.python, commit=worktree_snapshot(),
+    paths = [a.tests] if isinstance(a.tests, str) else list(a.tests)
+    m = dict(package=a.package.rstrip("/"), tests=paths[0] if len(paths) == 1 else paths, python=a.python,
+             commit=worktree_snapshot(),
              trace_opts=dict(steps=getattr(a, "steps", 500), values=not getattr(a, "no_values", False),
                              repr_len=getattr(a, "repr_len", 300), trust_repr=getattr(a, "trust_repr", None) or []))
     if getattr(a, "hide_tests", False):
         m["hide_tests"] = True
     t0 = time.time()
     with tempfile.TemporaryDirectory() as td:
-        raw = trace(m, [a.tests], Path(td) / "map.json")
+        if getattr(a, "keyword", None):
+            m["keyword"] = a.keyword
+        raw = trace(m, selection(m), Path(td) / "map.json")
     if getattr(a, "keep", False):  # replacing a recording that works: only by one that ran
         check_ran(raw)
     m.update(prefix=package_prefix(m["package"]), tests_map=raw["tests"], functions=raw["functions"],
@@ -254,7 +268,7 @@ def changed_targets(m, rev):
     plus changed test files. Uses the recorded version of each file to find the functions."""
     base = rev or m.get("commit") or "HEAD"
     now = worktree_snapshot(keep=False) or "HEAD"  # includes untracked files, like the memory's snapshot
-    diff = git("diff", "-U0", "--no-renames", base, now, "--", m["package"], m["tests"])
+    diff = git("diff", "-U0", "--no-renames", base, now, "--", m["package"], *(p.split("::", 1)[0] for p in test_paths(m)))
     keys, test_files, cur = set(), set(), None
     fs_cache = {}
     for l in diff.splitlines():
@@ -263,7 +277,7 @@ def changed_targets(m, rev):
         elif l.startswith("+++ ") and cur is None:
             cur = l[6:]
         elif l.startswith("@@") and cur:
-            if cur.startswith(m["tests"]):
+            if cur.startswith(tuple(p.split("::", 1)[0] for p in test_paths(m))):
                 test_files.add(cur)
                 continue
             if not cur.endswith(".py") or not cur.startswith(m["package"]):
@@ -567,10 +581,11 @@ def refresh(a):
         by_file = sorted({t.split("::", 1)[0] for t in targets})
         if len(" ".join(args)) > 100_000:  # very long node-id lists: fall back to whole test files
             args = by_file
+        keyword = ["-k", m["keyword"]] if m.get("keyword") else []  # in whole test files, only the tests recorded
         if args:
-            raw = trace(m, args, Path(td) / "map.json")
+            raw = trace(m, args + keyword, Path(td) / "map.json")
         if raw["exit"] == 4 and args != by_file:  # a recorded test no longer exists (its parameters changed, say)
-            args, raw = by_file, trace(m, by_file, Path(td) / "map2.json")
+            args, raw = by_file, trace(m, by_file + keyword, Path(td) / "map2.json")
     check_ran(raw)
     # re-traced tests are replaced whole; everyone else keeps their lines, moved to where they are now in each
     # changed file (a line the edit replaced is dropped: no kept test ran a changed function, so it can only be
@@ -673,7 +688,8 @@ def graph_update(args):
     did = "nothing to re-trace"
     if plan["full"] and not args.no_full:
         opts = memory.get("trace_opts", {})
-        record(argparse.Namespace(package=memory["package"], tests=memory["tests"], python=memory["python"], quiet=True, keep=True,
+        record(argparse.Namespace(package=memory["package"], tests=test_paths(memory), keyword=memory.get("keyword"),
+                                  python=memory["python"], quiet=True, keep=True,
                                   steps=opts.get("steps", 500), no_values=not opts.get("values", True),
                                   repr_len=opts.get("repr_len", 300), trust_repr=opts.get("trust_repr", []),
                                   hide_tests=memory.get("hide_tests", False)))
@@ -1118,7 +1134,9 @@ def main():
     sub = ap.add_subparsers(dest="cmd", required=True)
     r = sub.add_parser("record")
     r.add_argument("--package", default=None)
-    r.add_argument("--tests", default="tests")
+    r.add_argument("--tests", nargs="+", default=["tests"], metavar="PATH",
+                   help="test folders, files or node ids to run (default: tests)")
+    r.add_argument("-k", dest="keyword", metavar="EXPRESSION", help="only tests matching this pytest -k expression")
     r.add_argument("--python", default=None, help="interpreter with pytest (default: ./.venv if present, else this one)")
     r.add_argument("--steps", type=int, default=500,
                    help="call-order rows kept per test in .repomap/calls.json (0 = don't record call order)")
