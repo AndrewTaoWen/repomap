@@ -134,12 +134,18 @@ def put_runtime(db, memory, calls):
         rows += [(test, key, json.dumps(sorted(lines))) for key, lines in lines_by_function.items()]
     db.executemany("INSERT OR REPLACE INTO covers VALUES(?, ?, ?)", rows)
     for test, run in calls.items():
-        db.execute("INSERT OR REPLACE INTO test_runs VALUES(?, ?, ?, ?, ?)",
-                   (test, run["steps"], int(run["truncated"]), run.get("call_seq"), run.get("teardown_seq")))
-        db.executemany("INSERT OR REPLACE INTO test_calls VALUES(?, ?, ?, ?, ?, ?, ?, ?)",
-                       [(test, seq, depth, parent, function, json.dumps(args) if args is not None else None,
-                         json.dumps(ret) if ret is not None else None, raised)
-                        for seq, depth, parent, function, args, ret, raised in run["rows"]])
+        put_test_run(db, test, run)
+
+
+def put_test_run(db, test, run):
+    """Store one test's call order (a calls.json entry), replacing what the graph had for it."""
+    db.execute("DELETE FROM test_calls WHERE test = ?", (test,))
+    db.execute("INSERT OR REPLACE INTO test_runs VALUES(?, ?, ?, ?, ?)",
+               (test, run["steps"], int(run["truncated"]), run.get("call_seq"), run.get("teardown_seq")))
+    db.executemany("INSERT OR REPLACE INTO test_calls VALUES(?, ?, ?, ?, ?, ?, ?, ?)",
+                   [(test, seq, depth, parent, function, json.dumps(args) if args is not None else None,
+                     json.dumps(ret) if ret is not None else None, raised)
+                    for seq, depth, parent, function, args, ret, raised in run["rows"]])
 
 
 def innermost(spans, line):
