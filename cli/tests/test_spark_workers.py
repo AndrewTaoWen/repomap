@@ -1,6 +1,8 @@
 """Spark runs a function given to udf() or rdd.map() in its own worker processes, which the tracer never sees, so
 impact on that function missed the tests that use it through Spark (in the stress test's Spark app, 4 of the 27 tests
-a bug broke). impact now reads the source for those hand-offs and adds the tests of the code that uses them.
+a bug broke). impact now reads the source for those hand-offs and adds the tests of the code that uses them. Child processes are
+traced too now (test_worker_tracing.py); this reading of the source covers workers that can't be, so it is tested here
+with that tracing off.
 
 The project here fakes Spark: its udf() runs the function in a child process, as Spark's workers do."""
 import json, sys, textwrap
@@ -76,7 +78,8 @@ def fake_spark(tmp_path_factory):
     git(d, "init", "-q")
     git(d, "add", "-A")
     git(d, "commit", "-qm", "init")
-    repomap(d, "record", "--package", "pkg", "--python", sys.executable)
+    # without tracing the child processes, as when Spark's workers run another Python (repomap_worker traces them)
+    repomap(d, "record", "--package", "pkg", "--python", sys.executable, "--no-subprocesses")
     return d
 
 

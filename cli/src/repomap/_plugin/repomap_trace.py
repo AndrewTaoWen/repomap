@@ -32,6 +32,9 @@ Output JSON:
              repr length (default 300). A value whose __repr__ is not from the standard library is stored as
              '<module.Qual object at 0x...>', since such a __repr__ can change state, unless REPOMAP_TRUST_REPR
              names its class. Values come from your tests, so they can hold fixture secrets: keep the output local.
+
+With REPOMAP_WORKER_DIR, Python processes the tests start (Spark's workers, subprocesses) are traced too
+(repomap_worker, started by sitecustomize.py): their lines, functions and edges count for the test that was running.
 """
 import collections.abc, contextlib, dataclasses, fnmatch, json, os, reprlib, sys, sysconfig
 from collections import defaultdict
@@ -53,6 +56,8 @@ VALUES = os.environ.get("REPOMAP_VALUES", "1") != "0"  # store a short repr of e
 REPR_LEN = int(os.environ.get("REPOMAP_REPR", "300"))
 # classes whose own __repr__ may run, as fnmatch patterns on 'module.Qual' (record --trust-repr), comma-separated
 TRUSTED = [p for p in os.environ.get("REPOMAP_TRUST_REPR", "").split(",") if p]
+# where processes the tests start (Spark workers, subprocesses) leave what they ran (see repomap_worker); '' = off
+WORKER_DIR = os.environ.get("REPOMAP_WORKER_DIR", "")
 STDLIB_MODULES = set(sys.stdlib_module_names) | {"builtins"}
 STDLIB_DIR = sysconfig.get_paths()["stdlib"] + os.sep
 
@@ -188,6 +193,12 @@ def note(s, v):
                 note_str(f, v)
     except Exception:
         f["unsummarisable"] += 1
+
+
+def add_summary(into, more):
+    for part in ("types", "flags"):
+        for name, count in (more.get(part) or {}).items():
+            into[part][name] += count
 
 
 class Recorder:
@@ -381,9 +392,46 @@ class Recorder:
         if self.rows is not None and self.phase_seq[phase] is None:
             self.phase_seq[phase] = len(self.rows)
 
+    def set_current(self, nodeid):
+        """Tell traced child processes which test is running ('' between tests)."""
+        if WORKER_DIR:
+            path = os.path.join(WORKER_DIR, "current")
+            with open(path + ".tmp", "w", encoding="utf-8") as fh:
+                fh.write(nodeid)
+            os.replace(path + ".tmp", path)
+
+    def add_workers(self):
+        """Add what traced child processes ran to the tests that were running then."""
+        if not WORKER_DIR or not os.path.isdir(WORKER_DIR):
+            return
+        for name in sorted(os.listdir(WORKER_DIR)):
+            if not name.endswith(".json"):
+                continue
+            try:
+                with open(os.path.join(WORKER_DIR, name), encoding="utf-8") as fh:
+                    seen = json.load(fh)
+            except (OSError, ValueError):
+                continue
+            test = self.tests.get(seen.get("test"))
+            if test is not None:
+                test["lines"] |= set(seen.get("lines", ()))
+            self.edges |= {tuple(edge) for edge in seen.get("edges", ())}
+            for key, info in seen.get("functions", {}).items():
+                mine = self.funcs.get(key)
+                if mine is None:
+                    mine = self.funcs[key] = {"first": info["first"], "calls": 0, "args": {}, "returns": summary(),
+                                              "raises": defaultdict(int)}
+                mine["calls"] += info.get("calls", 0)
+                for arg, values in info.get("args", {}).items():
+                    add_summary(mine["args"].setdefault(arg, summary()), values)
+                add_summary(mine["returns"], info.get("returns", {}))
+                for exc, count in info.get("raises", {}).items():
+                    mine["raises"][exc] += count
+
     def dump(self):
         mon.set_events(TOOL, 0)
         mon.free_tool_id(TOOL)
+        self.add_workers()
         out = {"root": os.path.relpath(ROOT, BASE),
                "tests": {k: {"outcome": v["outcome"], "lines": sorted(v["lines"])} for k, v in self.tests.items()},
                "functions": self.funcs, "edges": sorted(self.edges), "calls": self.calls_out}
@@ -395,12 +443,20 @@ REC = Recorder()
 
 
 def pytest_configure(config):
+    if WORKER_DIR:
+        os.makedirs(WORKER_DIR, exist_ok=True)
+        for name in os.listdir(WORKER_DIR):  # left from an earlier run
+            if name.endswith(".json"):
+                os.remove(os.path.join(WORKER_DIR, name))
+        os.environ["REPOMAP_DRIVER_PID"] = str(os.getpid())  # child processes trace themselves; this one doesn't
+        REC.set_current("")
     REC.start()
 
 
 @pytest.hookimpl(tryfirst=True)
 def pytest_runtest_setup(item):
     REC.begin_test(item.nodeid)
+    REC.set_current(item.nodeid)
     info = getattr(item, "_fixtureinfo", None)
     keys = []
     for name in getattr(item, "fixturenames", ()):
@@ -441,6 +497,7 @@ def pytest_runtest_logreport(report):
         REC.lines = set() if report.when != "teardown" else None
         if report.when == "teardown":
             REC.rows = None
+            REC.set_current("")
     elif report.when == "setup" and report.skipped:
         REC.end_test(report.nodeid, "skip")
         REC.rows = None
