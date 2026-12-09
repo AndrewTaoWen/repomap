@@ -13,7 +13,8 @@ Tables
   covers(test, function, lines)                           lines = JSON list of line numbers that test ran there
   test_runs(test, steps, truncated, call_seq, teardown_seq)  call order per test, capped (see repomap_trace);
                                                           rows before call_seq ran in setup, from teardown_seq on in teardown
-  test_calls(test, seq, depth, parent_seq, function, args, ret, raised)
+  test_calls(test, seq, depth, parent_seq, function, args, ret, raised)   a view over call_rows, which stores
+                                                          each distinct test, function and value once in strings
   files(file, hash)                                       what the static layer was built from
   meta(key, value)                                        commit, built time, package
 View
@@ -42,10 +43,17 @@ CREATE TABLE IF NOT EXISTS covers(test TEXT NOT NULL, function TEXT NOT NULL, li
 CREATE INDEX IF NOT EXISTS covers_function ON covers(function);
 CREATE TABLE IF NOT EXISTS test_runs(test TEXT PRIMARY KEY, steps INT NOT NULL, truncated INT NOT NULL,
                                      call_seq INT, teardown_seq INT);
-CREATE TABLE IF NOT EXISTS test_calls(test TEXT NOT NULL, seq INT NOT NULL, depth INT NOT NULL, parent_seq INT,
-                                      function TEXT NOT NULL, args TEXT, ret TEXT, raised TEXT,
-                                      PRIMARY KEY(test, seq));
-CREATE INDEX IF NOT EXISTS test_calls_function ON test_calls(function);
+CREATE TABLE IF NOT EXISTS strings(id INTEGER PRIMARY KEY, hash INT NOT NULL, text TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS strings_hash ON strings(hash);
+CREATE TABLE IF NOT EXISTS call_rows(test INT NOT NULL, seq INT NOT NULL, depth INT NOT NULL, parent_seq INT,
+                                     function INT NOT NULL, args INT, ret INT, raised INT,
+                                     PRIMARY KEY(test, seq)) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS call_rows_function ON call_rows(function);
+CREATE VIEW IF NOT EXISTS test_calls AS
+  SELECT t.text AS test, c.seq, c.depth, c.parent_seq, f.text AS function, a.text AS args, r.text AS ret,
+         x.text AS raised
+    FROM call_rows c JOIN strings t ON t.id = c.test JOIN strings f ON f.id = c.function
+    LEFT JOIN strings a ON a.id = c.args LEFT JOIN strings r ON r.id = c.ret LEFT JOIN strings x ON x.id = c.raised;
 CREATE TABLE IF NOT EXISTS files(file TEXT PRIMARY KEY, hash TEXT);
 CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT);
 CREATE VIEW IF NOT EXISTS effective_arrows AS
@@ -62,7 +70,13 @@ def connect(path=DB):
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     db = sqlite3.connect(path)
+    old = db.execute("SELECT type FROM sqlite_master WHERE name = 'test_calls'").fetchone()
+    if old and old[0] == "table":  # a graph from before values were stored once: move its rows over
+        db.execute("ALTER TABLE test_calls RENAME TO old_test_calls")
+        db.execute("DROP INDEX IF EXISTS test_calls_function")
     db.executescript(SCHEMA)
+    if old and old[0] == "table":
+        migrate_calls(db)
     have = {row[1] for row in db.execute("PRAGMA table_info(test_runs)")}
     for column in ("call_seq", "teardown_seq"):  # graphs built before setup and teardown were told apart
         if column not in have:
@@ -101,7 +115,7 @@ def put_static(db, extracted):
 
 def put_runtime(db, memory, calls):
     """Replace the runtime layer from the tracer's memory (memory.json) and call order (calls.json)."""
-    for table in ("tests", "covers", "test_runs", "test_calls"):
+    for table in ("tests", "covers", "test_runs", "call_rows", "strings"):
         db.execute(f"DELETE FROM {table}")
     db.execute("DELETE FROM arrows WHERE source = 'runtime'")
     db.execute("UPDATE dots SET traced = 0")
@@ -133,13 +147,64 @@ def put_runtime(db, memory, calls):
             lines_by_function.setdefault(key, []).append(line)
         rows += [(test, key, json.dumps(sorted(lines))) for key, lines in lines_by_function.items()]
     db.executemany("INSERT OR REPLACE INTO covers VALUES(?, ?, ?)", rows)
+    known = {}
     for test, run in calls.items():
-        db.execute("INSERT OR REPLACE INTO test_runs VALUES(?, ?, ?, ?, ?)",
-                   (test, run["steps"], int(run["truncated"]), run.get("call_seq"), run.get("teardown_seq")))
-        db.executemany("INSERT OR REPLACE INTO test_calls VALUES(?, ?, ?, ?, ?, ?, ?, ?)",
-                       [(test, seq, depth, parent, function, json.dumps(args) if args is not None else None,
-                         json.dumps(ret) if ret is not None else None, raised)
-                        for seq, depth, parent, function, args, ret, raised in run["rows"]])
+        put_test_run(db, test, run, known)
+
+
+def text_hash(text):
+    """A stable 64-bit number for a string: strings are looked up by it, so the index doesn't hold every value twice."""
+    return int.from_bytes(hashlib.blake2b(text.encode("utf-8", "surrogatepass"), digest_size=8).digest(), "big",
+                          signed=True)
+
+
+def string_id(db, text):
+    """The id of a stored string, or None."""
+    found = db.execute("SELECT id FROM strings WHERE hash = ? AND text = ?", (text_hash(text), text)).fetchone()
+    return found[0] if found else None
+
+
+def string_ids(db, texts, known=None):
+    """{text: id} in the strings table, adding the new ones. known: a cache kept across calls."""
+    known = {} if known is None else known
+    for text in set(texts):
+        if text is None or text in known:
+            continue
+        found = string_id(db, text)
+        known[text] = found if found is not None else \
+            db.execute("INSERT INTO strings(hash, text) VALUES(?, ?)", (text_hash(text), text)).lastrowid
+    return known
+
+
+def put_test_run(db, test, run, known=None):
+    """Store one test's call order (a calls.json entry), replacing what the graph had for it. Each distinct test name,
+    function and value is stored once (strings); call_rows holds their ids."""
+    found = string_id(db, test)
+    if found is not None:
+        db.execute("DELETE FROM call_rows WHERE test = ?", (found,))
+    db.execute("INSERT OR REPLACE INTO test_runs VALUES(?, ?, ?, ?, ?)",
+               (test, run["steps"], int(run["truncated"]), run.get("call_seq"), run.get("teardown_seq")))
+    rows = [(seq, depth, parent, function, json.dumps(args) if args is not None else None,
+             json.dumps(ret) if ret is not None else None, raised)
+            for seq, depth, parent, function, args, ret, raised in run["rows"]]
+    ids = string_ids(db, [test] + [text for row in rows for text in row[3:]], known)
+    db.executemany("INSERT OR REPLACE INTO call_rows VALUES(?, ?, ?, ?, ?, ?, ?, ?)",
+                   [(ids[test], seq, depth, parent, ids[function], ids.get(args), ids.get(ret), ids.get(raised))
+                    for seq, depth, parent, function, args, ret, raised in rows])
+
+
+def migrate_calls(db):
+    """Move an older graph's test_calls table into call_rows and strings, then reclaim the space."""
+    known = {}
+    with db:
+        rows = []
+        for row in db.execute("SELECT test, seq, depth, parent_seq, function, args, ret, raised FROM old_test_calls "
+                              "ORDER BY test, seq").fetchall():
+            ids = string_ids(db, row[:1] + row[4:], known)
+            rows.append((ids[row[0]], *row[1:4], ids[row[4]], ids.get(row[5]), ids.get(row[6]), ids.get(row[7])))
+        db.executemany("INSERT OR REPLACE INTO call_rows VALUES(?, ?, ?, ?, ?, ?, ?, ?)", rows)
+        db.execute("DROP TABLE old_test_calls")
+    db.execute("VACUUM")
 
 
 def innermost(spans, line):
@@ -275,6 +340,18 @@ STATIC_WEIGHT = 0.5  # an arrow read only from source counts half
 GUESS_WEIGHT = 0.8   # and a call linked only by a unique method name counts a little less again
 CUTOFF = 0.3         # stop walking once confidence drops below this
 WALK_KINDS = ("calls", "calls_by_name", "inherits")
+
+
+TEST_DIRS = {"tests", "test", "testing"}
+
+
+def is_test_code(key):
+    """Code from the project's tests that sits inside the package (PySpark keeps its tests in pyspark/.../tests/):
+    a folder named tests, test or testing, or a file named test_*.py, *_test.py or conftest.py."""
+    parts = key.partition(":")[0].split("/")
+    name = parts[-1]
+    return bool(TEST_DIRS & set(parts[:-1])) or name.startswith("test_") or name.endswith("_test.py") \
+        or name == "conftest.py"
 
 
 def is_public(key):
