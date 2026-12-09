@@ -125,7 +125,8 @@ def trace(m, test_args, out, plugin=None, extra_env=None):
                                                         os.environ.get("PYTHONPATH", "")]),
            "REPOMAP_ROOT": m["package"], "REPOMAP_OUT": str(out), "REPOMAP_EDGES": "1",
            "REPOMAP_STEPS": str(opts.get("steps", 500)), "REPOMAP_VALUES": "1" if opts.get("values", True) else "0",
-           "REPOMAP_REPR": str(opts.get("repr_len", 300)), **(extra_env or {})}
+           "REPOMAP_REPR": str(opts.get("repr_len", 300)), "REPOMAP_TRUST_REPR": ",".join(opts.get("trust_repr", [])),
+           **(extra_env or {})}
     cmd = [m["python"], "-m", "pytest", "-q", "-p", "no:cacheprovider", "-p", "no:randomly", "-o", "addopts=",
            "-p", "repomap_trace", *(["-p", plugin] if plugin else []), *test_args]
     p = subprocess.run(cmd, env=env, capture_output=True, text=True)
@@ -214,7 +215,7 @@ def save_calls(calls):
 def record(a):
     m = dict(package=a.package.rstrip("/"), tests=a.tests, python=a.python, commit=worktree_snapshot(),
              trace_opts=dict(steps=getattr(a, "steps", 500), values=not getattr(a, "no_values", False),
-                             repr_len=getattr(a, "repr_len", 300)))
+                             repr_len=getattr(a, "repr_len", 300), trust_repr=getattr(a, "trust_repr", None) or []))
     t0 = time.time()
     with tempfile.TemporaryDirectory() as td:
         raw = trace(m, [a.tests], Path(td) / "map.json")
@@ -619,7 +620,7 @@ def graph_update(args):
         opts = memory.get("trace_opts", {})
         record(argparse.Namespace(package=memory["package"], tests=memory["tests"], python=memory["python"], quiet=True, keep=True,
                                   steps=opts.get("steps", 500), no_values=not opts.get("values", True),
-                                  repr_len=opts.get("repr_len", 300)))
+                                  repr_len=opts.get("repr_len", 300), trust_repr=opts.get("trust_repr", [])))
         did = "full re-trace (" + "; ".join(plan["reasons"]) + ")"
     elif stale:
         refreshed = refresh(argparse.Namespace(diff=None, by_file=False, quiet=True))
@@ -1065,6 +1066,9 @@ def main():
                    help="call-order rows kept per test in .repomap/calls.json (0 = don't record call order)")
     r.add_argument("--no-values", action="store_true", help="don't store argument and return values per call")
     r.add_argument("--repr-len", type=int, default=300, help="characters kept of each stored value (default 300)")
+    r.add_argument("--trust-repr", action="append", default=[], metavar="PATTERN",
+                   help="let classes matching 'module.Qual' (wildcards allowed, e.g. 'mypkg.*') show their own __repr__ "
+                        "in stored values; others outside the standard library are stored as '<Type object at 0x...>'")
     r.add_argument("--json", action="store_true")
     i = sub.add_parser("impact")
     i.add_argument("targets", nargs="*")
