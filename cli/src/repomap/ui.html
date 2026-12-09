@@ -46,6 +46,8 @@ header { display: flex; flex-wrap: wrap; gap: 12px 20px; align-items: center; ju
 h1 { font-size: 18px; font-weight: 600; margin: 0; text-wrap: balance; }
 h1 span { color: var(--muted); font-weight: 400; }
 .stats { color: var(--muted); font-size: 12.5px; font-variant-numeric: tabular-nums; }
+.stats .hidetests { white-space: nowrap; cursor: pointer; }
+.stats .hidetests input { vertical-align: -2px; margin: 0 3px 0 0; }
 .mono { font-family: var(--mono); font-size: 12px; }
 .tools { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; flex: 1 1 420px; justify-content: flex-end; }
 .search { position: relative; flex: 1 1 260px; max-width: 420px; }
@@ -277,7 +279,7 @@ svg.fade .ge.hl { stroke-opacity: .95; }
 <script>
 const $ = s => document.querySelector(s);
 const {esc, file, qual, short, pageKey, unitOf, showVal, tidy, clip, reduceMotion} = RepomapFlow.util;
-let D, F = [], up = [], down = [], byKey = new Map(), live = true, ekind = new Map(), pub = new Set();
+let D, F = [], up = [], down = [], byKey = new Map(), live = true, ekind = new Map(), pub = new Set(), testCode = new Set();
 const S = {targets: new Set(), testFiles: [], unknown: [], source: null, depth: 2, sel: null, stale: [], view: null};
 let savedView = null, savedGview = null;
 try { savedView = localStorage.getItem("repomap.view2"); savedGview = localStorage.getItem("repomap.gview2"); } catch {}
@@ -296,17 +298,18 @@ async function boot() {
   }
   F = D.fns.map(([k, s, e, t], i) => ({i, k, s, e, t, mod: k.endsWith(":<module level>"), v: D.vals[i]}));
   F.forEach(f => byKey.set(f.k, f.i));
-  up = F.map(() => []); down = F.map(() => []);
-  for (const [a, b] of D.edges) { up[b].push(a); down[a].push(b); }
-  // with the code graph: arrows read only from source fill in code no test runs (drawn dashed, counted lower)
-  if (D.graph) for (const [src, dst, kind] of D.graph.sedges) {
-    up[dst].push(src); down[src].push(dst); ekind.set(src + ">" + dst, kind);
-  }
+  testCode = new Set(D.test_code || []);
+  let saved = null;
+  try { saved = localStorage.getItem("repomap.hideTests"); } catch {}
+  S.hideTests = saved === null ? !!D.hide_tests : saved === "1";
+  buildArrows();
   pub = new Set(D.graph ? D.graph.public : []);
   S.stale = D.stale || [];
   $("#title").innerHTML = `Repo map <span>· ${esc(D.name)}</span>`;
   const tested = F.filter(f => !f.mod && f.t.length).length, total = F.filter(f => !f.mod).length;
   $("#stats").textContent = `${D.tests.length.toLocaleString()} tests · ${tested} of ${total} functions run by a test · ${D.edges.length.toLocaleString()} call edges · traced snapshot ${D.commit}`;
+  const testFns = F.filter(f => !f.mod && testCode.has(f.i)).length;
+  if (testFns) $("#stats").insertAdjacentHTML("beforeend", ` · <label class="hidetests" title="Test code inside the package (tests/ folders, test_*.py) still picks tests; it is only left out of callers and arrows"><input type="checkbox" id="hidetests"${S.hideTests ? " checked" : ""}> Hide ${testFns.toLocaleString()} test functions from callers</label>`);
   document.title = `Repo Map · ${D.name}`;
   if (!live) { $("#mine").textContent = "Changes at export"; $("#mine").disabled = !changes; if (!changes) $("#mine").hidden = true; }
   drawMap();
@@ -319,6 +322,29 @@ async function boot() {
   S.gview = GVIEWS.includes(savedGview) ? savedGview : (S.targets.size || S.testFiles.length ? "change" : "flow");
   render();
 }
+
+// the arrows between functions; with "Hide test functions" on, test code inside the package neither calls nor is called
+function buildArrows() {
+  up = F.map(() => []); down = F.map(() => []); ekind = new Map();
+  const keep = (a, b) => !(S.hideTests && (testCode.has(a) || testCode.has(b)));
+  for (const [a, b] of D.edges) if (keep(a, b)) { up[b].push(a); down[a].push(b); }
+  // with the code graph: arrows read only from source fill in code no test runs (drawn dashed, counted lower)
+  if (D.graph) for (const [src, dst, kind] of D.graph.sedges) if (keep(src, dst)) {
+    up[dst].push(src); down[src].push(dst); ekind.set(src + ">" + dst, kind);
+  }
+}
+function readableEdges() {
+  R.edges = [];
+  for (const [i, d] of R.byIndex) for (const j of new Set(down[i])) { const o = R.byIndex.get(j); if (o && o !== d) R.edges.push([d, o, ekind.has(i + ">" + j)]); }
+}
+$("#stats").addEventListener("change", e => {
+  if (e.target.id !== "hidetests") return;
+  S.hideTests = e.target.checked;
+  try { localStorage.setItem("repomap.hideTests", S.hideTests ? "1" : "0"); } catch {}
+  buildArrows();
+  if (R.byIndex) readableEdges();
+  render();
+});
 
 function drawMap() {
   const pkgs = new Map();
@@ -827,8 +853,7 @@ function buildReadable() {
   const units = Object.entries(X.units).map(([k, u]) => ({k, u, i: byKey.get(pageKey(k))}));
   R.byIndex = new Map(units.filter(d => d.i !== undefined).map(d => [d.i, d]));
   // calls between units, from the page's own arrows (seen in tests, plus source-only ones when the graph exists)
-  R.edges = [];
-  for (const [i, d] of R.byIndex) for (const j of new Set(down[i])) { const o = R.byIndex.get(j); if (o && o !== d) R.edges.push([d, o, ekind.has(i + ">" + j)]); }
+  readableEdges();
   R.linkLayer = view.append("g").attr("class", "rlinks");
   R.cells = view.append("g").selectAll("rect").data(units).join("rect").attr("class", "rc")
     .attr("data-i", d => d.i ?? null).attr("tabindex", d => d.i === undefined ? null : 0)
@@ -1002,7 +1027,7 @@ function styleReplay() {
   $("#rgbar").innerHTML = `<label>Test <input id="rptest" list="rptests" value="${esc(RP.test || "")}" aria-label="Test to replay"></label>
     <datalist id="rptests">${RP.tests.map(([name]) => `<option value="${esc(name)}">`).join("")}</datalist>
     <span class="row"><button id="rpback" aria-label="Previous call">Back</button><button id="rpplay" class="primary">${RP.timer ? "Pause" : "Play"}</button><button id="rpnext" aria-label="Next call">Next</button></span>
-    <span class="note">call ${rows.length ? step + 1 : 0} of ${rows.length}${truncated ? " · recording stopped here (the cap on steps per test)" : ""}</span>`;
+    <span class="note">call ${rows.length ? step + 1 : 0} of ${rows.length}${truncated ? " recorded" : ""}</span>${RepomapFlow.cutNotice(RP.run, RP.test)}`;
   if (!rows.length) { $("#rpstep").innerHTML = `<span class="note">This test called nothing in the package.</span>`; d3.select("#rptree").selectAll("*").remove(); return; }
   const r = rows[step], caller = r.parent_seq === null || r.parent_seq === undefined ? "the test" : shortCall(rows[r.parent_seq].function);
   const args = Object.entries(r.args || {}).map(([name, v]) => `${esc(name)}=<span class="val">${esc(showVal(v))}</span>`).join(", ");

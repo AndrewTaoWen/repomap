@@ -43,7 +43,7 @@
 
 Run from the repo root. Needs Python 3.12+ in the interpreter that runs the tests.
 """
-import argparse, ast, hashlib, json, os, re, subprocess, sys, tempfile, time
+import argparse, ast, difflib, hashlib, json, os, re, shlex, subprocess, sys, tempfile, time
 from collections import defaultdict
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -119,13 +119,25 @@ def save(m):
     MEM.write_text(json.dumps(m, separators=(",", ":")))
 
 
+def test_paths(m):
+    """The test paths a recording ran: one path (stored as a string, as before) or several."""
+    return [m["tests"]] if isinstance(m["tests"], str) else list(m["tests"])
+
+
+def selection(m):
+    """The pytest arguments that pick the recorded tests: the test paths, then -k if one was given."""
+    return [*test_paths(m), *(["-k", m["keyword"]] if m.get("keyword") else [])]
+
+
 def trace(m, test_args, out, plugin=None, extra_env=None):
     opts = m.get("trace_opts", {})
     env = {**os.environ, "PYTHONPATH": os.pathsep.join([str(Path(m["package"]).parent), str(PLUGIN),
                                                         os.environ.get("PYTHONPATH", "")]),
            "REPOMAP_ROOT": m["package"], "REPOMAP_OUT": str(out), "REPOMAP_EDGES": "1",
            "REPOMAP_STEPS": str(opts.get("steps", 500)), "REPOMAP_VALUES": "1" if opts.get("values", True) else "0",
-           "REPOMAP_REPR": str(opts.get("repr_len", 300)), **(extra_env or {})}
+           "REPOMAP_REPR": str(opts.get("repr_len", 300)), "REPOMAP_TRUST_REPR": ",".join(opts.get("trust_repr", [])),
+           "REPOMAP_STEPS_FOR": json.dumps(opts.get("steps_for") or {}),
+           **(extra_env or {})}
     cmd = [m["python"], "-m", "pytest", "-q", "-p", "no:cacheprovider", "-p", "no:randomly", "-o", "addopts=",
            "-p", "repomap_trace", *(["-p", plugin] if plugin else []), *test_args]
     p = subprocess.run(cmd, env=env, capture_output=True, text=True)
@@ -212,12 +224,20 @@ def save_calls(calls):
 
 
 def record(a):
-    m = dict(package=a.package.rstrip("/"), tests=a.tests, python=a.python, commit=worktree_snapshot(),
+    paths = [a.tests] if isinstance(a.tests, str) else list(a.tests)
+    m = dict(package=a.package.rstrip("/"), tests=paths[0] if len(paths) == 1 else paths, python=a.python,
+             commit=worktree_snapshot(),
              trace_opts=dict(steps=getattr(a, "steps", 500), values=not getattr(a, "no_values", False),
-                             repr_len=getattr(a, "repr_len", 300)))
+                             repr_len=getattr(a, "repr_len", 300), trust_repr=getattr(a, "trust_repr", None) or []))
+    if getattr(a, "steps_for", None):  # caps raised for single tests with 'flow run --steps'
+        m["trace_opts"]["steps_for"] = a.steps_for
+    if getattr(a, "hide_tests", False):
+        m["hide_tests"] = True
     t0 = time.time()
     with tempfile.TemporaryDirectory() as td:
-        raw = trace(m, [a.tests], Path(td) / "map.json")
+        if getattr(a, "keyword", None):
+            m["keyword"] = a.keyword
+        raw = trace(m, selection(m), Path(td) / "map.json")
     if getattr(a, "keep", False):  # replacing a recording that works: only by one that ran
         check_ran(raw)
     m.update(prefix=package_prefix(m["package"]), tests_map=raw["tests"], functions=raw["functions"],
@@ -251,7 +271,7 @@ def changed_targets(m, rev):
     plus changed test files. Uses the recorded version of each file to find the functions."""
     base = rev or m.get("commit") or "HEAD"
     now = worktree_snapshot(keep=False) or "HEAD"  # includes untracked files, like the memory's snapshot
-    diff = git("diff", "-U0", "--no-renames", base, now, "--", m["package"], m["tests"])
+    diff = git("diff", "-U0", "--no-renames", base, now, "--", m["package"], *(p.split("::", 1)[0] for p in test_paths(m)))
     keys, test_files, cur = set(), set(), None
     fs_cache = {}
     for l in diff.splitlines():
@@ -260,7 +280,7 @@ def changed_targets(m, rev):
         elif l.startswith("+++ ") and cur is None:
             cur = l[6:]
         elif l.startswith("@@") and cur:
-            if cur.startswith(m["tests"]):
+            if cur.startswith(tuple(p.split("::", 1)[0] for p in test_paths(m))):
                 test_files.add(cur)
                 continue
             if not cur.endswith(".py") or not cur.startswith(m["package"]):
@@ -328,10 +348,17 @@ def tests_for(m, keys, by_file):
     return out
 
 
-def callers_of(m, keys, depth=2):
+def hiding_tests(m, hide_tests=None):
+    """Whether to leave in-package test code out of callers: the command's choice, else 'record --hide-tests'."""
+    return m.get("hide_tests", False) if hide_tests is None else hide_tests
+
+
+def callers_of(m, keys, depth=2, hide_tests=None):
+    from .graph import is_test_code
+    hide = hiding_tests(m, hide_tests)
     up = defaultdict(set)
     for caller, callee in m["edges"]:
-        if caller != "<test>" and caller != callee:
+        if caller != "<test>" and caller != callee and not (hide and is_test_code(caller)):
             up[callee].add(caller)
     seen, frontier, layers = set(keys), set(keys), []
     for _ in range(depth):
@@ -344,7 +371,7 @@ def callers_of(m, keys, depth=2):
     return layers
 
 
-def compute_impact(m, targets=(), diff=None, use_diff=True, depth=2):
+def compute_impact(m, targets=(), diff=None, use_diff=True, depth=2, hide_tests=None):
     """The impact of named targets, or of the working-tree diff against the memory's snapshot (or REV)."""
     t0 = time.time()
     unmatched = []
@@ -359,7 +386,7 @@ def compute_impact(m, targets=(), diff=None, use_diff=True, depth=2):
     tests = set().union(*per_key.values()) if per_key else set()
     for tf in test_files:
         tests |= {t for t in m["tests_map"] if t.startswith(tf)} or {tf}
-    layers = callers_of(m, {k for k in keys if not k.endswith(">")}, depth)
+    layers = callers_of(m, {k for k in keys if not k.endswith(">")}, depth, hide_tests)
     unknown = sorted(k for k in keys if not per_key.get(k) and not k.endswith(">"))
     stale = sorted(f for f, h in m["hashes"].items() if file_hash(f) != h)
     return dict(source=source, changed=sorted(keys), changed_tests={k: len(v) for k, v in per_key.items()},
@@ -368,7 +395,7 @@ def compute_impact(m, targets=(), diff=None, use_diff=True, depth=2):
                 seconds=round(time.time() - t0, 2))
 
 
-def compute_graph_impact(memory, targets=(), diff=None, level="function", cutoff=None):
+def compute_graph_impact(memory, targets=(), diff=None, level="function", cutoff=None, hide_tests=None):
     """Impact from the code graph: tests (closest first), downstream code with confidence, public functions
     at risk, and changed or affected code no test runs. Targets may name functions no test runs, too."""
     from . import graph
@@ -392,6 +419,10 @@ def compute_graph_impact(memory, targets=(), diff=None, level="function", cutoff
         keys, test_files = changed_targets(memory, diff)
         source = f"changes since {(diff or memory.get('commit') or 'HEAD')[:10]}"
     res = graph.impact(db, keys, level=level, **({"cutoff": cutoff} if cutoff is not None else {}))
+    if hiding_tests(memory, hide_tests):  # tests are still picked through test code; it is only not listed
+        res["downstream"] = [dot for dot in res["downstream"] if not graph.is_test_code(dot["key"])]
+        res["public"] = [key for key in res["public"] if not graph.is_test_code(key)]
+        res["untested"] = [key for key in res["untested"] if not graph.is_test_code(key)]
     have = {test["test"] for test in res["tests"]}
     for test_file in sorted(test_files):  # an edited test file: run its tests
         res["tests"] += [dict(test=test, reason="test file changed", depth=None, confidence=1.0)
@@ -450,10 +481,10 @@ def show_graph_impact(memory, res):
 def impact(a):
     m = load()
     if a.graph:
-        res = compute_graph_impact(m, a.targets if not a.diff_given else (), a.diff, a.level, a.cutoff)
+        res = compute_graph_impact(m, a.targets if not a.diff_given else (), a.diff, a.level, a.cutoff, a.hide_tests)
         print(json.dumps(res, indent=1)) if a.json else show_graph_impact(m, res)
         return
-    res = compute_impact(m, a.targets if not a.diff_given else (), a.diff, depth=a.depth)
+    res = compute_impact(m, a.targets if not a.diff_given else (), a.diff, depth=a.depth, hide_tests=a.hide_tests)
     keys, test_files, tests, unknown, stale = (set(res["changed"]), res["test_files"], set(res["tests"]),
                                                res["untested"], res["files_changed_since_record"])
     layers, source = [set(l) for l in res["callers"]], res["source"]
@@ -503,6 +534,20 @@ def impact(a):
 
 # ---------- refresh ----------
 
+WHOLE_FILE = ("<module level>", "<new file>")
+
+
+def line_map(old, new):
+    """{old line number: new line number} for the lines an edit left as they were."""
+    matcher = difflib.SequenceMatcher(None, old.splitlines(), new.splitlines(), autojunk=False)
+    return {i + 1 + k: j + 1 + k for i, j, size in matcher.get_matching_blocks() for k in range(size)}
+
+
+def owns(key, changed):
+    """Whether a traced key is one of the changed functions, or code nested inside one."""
+    return key in changed or any(key.startswith(k + ".<locals>.") for k in changed)
+
+
 def refresh(a):
     t0 = time.time()
     m = load()
@@ -510,7 +555,17 @@ def refresh(a):
     keys, test_files = changed_targets(m, a.diff)
     files = {k.split(":", 1)[0] for k in keys}
     by_file = lines_index(m)
-    rerun = {t for f in files for t, _ in by_file.get(f, [])}
+    # Only the tests that ran a changed function are re-traced (the same tests 'impact' picks). A change outside any
+    # function (module or class level, a new file) still re-traces every test that ran the file, and so does
+    # --file-level. The other tests that ran a changed file keep what they recorded, with their line numbers moved past
+    # the edit.
+    whole = {k.split(":", 1)[0] for k in keys if k.split(":", 1)[1] in WHOLE_FILE}
+    if getattr(a, "file_level", False):
+        whole = set(files)
+    function_keys = {k for k in keys if k.split(":", 1)[0] not in whole}
+    rerun = {t for f in whole for t, _ in by_file.get(f, [])}
+    for selected in tests_for(m, function_keys, by_file).values():
+        rerun |= selected
     gone = {t for t in test_files if not Path(t).exists()}
     # a changed test file is run whole: the recorded names in it may be gone
     rerun = {t for t in rerun if t.split("::", 1)[0] not in test_files}
@@ -529,27 +584,46 @@ def refresh(a):
         by_file = sorted({t.split("::", 1)[0] for t in targets})
         if len(" ".join(args)) > 100_000:  # very long node-id lists: fall back to whole test files
             args = by_file
+        keyword = ["-k", m["keyword"]] if m.get("keyword") else []  # in whole test files, only the tests recorded
         if args:
-            raw = trace(m, args, Path(td) / "map.json")
+            raw = trace(m, args + keyword, Path(td) / "map.json")
         if raw["exit"] == 4 and args != by_file:  # a recorded test no longer exists (its parameters changed, say)
-            args, raw = by_file, trace(m, by_file, Path(td) / "map2.json")
+            args, raw = by_file, trace(m, by_file + keyword, Path(td) / "map2.json")
     check_ran(raw)
-    # line numbers in changed files are only valid for re-traced tests; drop everyone else's lines there
-    # (by construction nobody else ran those files), then merge
+    # re-traced tests are replaced whole; everyone else keeps their lines, moved to where they are now in each
+    # changed file (a line the edit replaced is dropped: no kept test ran a changed function, so it can only be
+    # one the edit rewrote without changing what runs)
     for t in list(m["tests_map"]):
         if t in raw["tests"] or any(t.startswith(tf) for tf in test_files) or \
                 (args == by_file and t in rerun):
             m["tests_map"].pop(t, None)
+    moved = {f: line_map(old_source(m, m["prefix"] + f), Path(m["prefix"] + f).read_text())
+             for f in files - whole if Path(m["prefix"] + f).exists()}
+    for t, v in m["tests_map"].items():
+        if any(l.rsplit(":", 1)[0] in moved for l in v["lines"]):
+            kept = []
+            for l in v["lines"]:
+                f, n = l.rsplit(":", 1)
+                if f not in moved:
+                    kept.append(l)
+                elif int(n) in moved[f]:
+                    kept.append(f"{f}:{moved[f][int(n)]}")
+            v["lines"] = kept
     m["tests_map"].update(raw["tests"])
     calls = load_calls()
     calls = {test: run for test, run in calls.items() if test in m["tests_map"] and test not in raw["tests"]}
     calls.update(raw.get("calls", {}))
     save_calls(calls)
     touched = {m["prefix"] + f for f in files}
-    m["edges"] = [e for e in m["edges"] if not any(x.split(":", 1)[0] in files for x in e)]
+    # calls to or from a changed function are only known from the re-traced tests, which ran every one of them
+    m["edges"] = [e for e in m["edges"] if not any(x.split(":", 1)[0] in whole or owns(x, function_keys) for x in e)]
     m["edges"] = sorted({tuple(e) for e in m["edges"]} | {tuple(e) for e in raw["edges"]})
     for k, v in raw["functions"].items():
         m["functions"][k] = v
+    for k, v in m["functions"].items():  # functions below an edit in a changed file moved down or up
+        f = k.split(":", 1)[0]
+        if k not in raw["functions"] and f in moved and v.get("first") in moved[f]:
+            v["first"] = moved[f][v["first"]]
     m["hashes"].update({f: file_hash(f) for f in package_files(m)})
     m["commit"] = worktree_snapshot() or m.get("commit")
     save(m)
@@ -558,7 +632,7 @@ def refresh(a):
     if getattr(a, "json", False):
         print(json.dumps(res, indent=1))
     elif not getattr(a, "quiet", False):
-        print(f"Re-traced {res['retraced']} tests (of {res['tests']}) touching {len(touched)} changed files "
+        print(f"Re-traced {res['retraced']} tests (of {res['tests']}) that run what changed in {len(touched)} files "
               f"in {res['seconds']:.0f}s; memory updated.")
     return res
 
@@ -617,9 +691,11 @@ def graph_update(args):
     did = "nothing to re-trace"
     if plan["full"] and not args.no_full:
         opts = memory.get("trace_opts", {})
-        record(argparse.Namespace(package=memory["package"], tests=memory["tests"], python=memory["python"], quiet=True, keep=True,
+        record(argparse.Namespace(package=memory["package"], tests=test_paths(memory), keyword=memory.get("keyword"),
+                                  python=memory["python"], quiet=True, keep=True,
                                   steps=opts.get("steps", 500), no_values=not opts.get("values", True),
-                                  repr_len=opts.get("repr_len", 300)))
+                                  repr_len=opts.get("repr_len", 300), trust_repr=opts.get("trust_repr", []),
+                                  hide_tests=memory.get("hide_tests", False), steps_for=opts.get("steps_for")))
         did = "full re-trace (" + "; ".join(plan["reasons"]) + ")"
     elif stale:
         refreshed = refresh(argparse.Namespace(diff=None, by_file=False, quiet=True))
@@ -775,6 +851,7 @@ def cell(fidx, key):
 def ui_data(m):
     """Everything the map page needs, indexed so the browser can work out impact by itself
     (same rules as `impact`: a function's tests are those that ran any line of it)."""
+    from .graph import is_test_code
     tests = sorted(m["tests_map"])
     tix = {t: i for i, t in enumerate(tests)}
     by_file = lines_index(m)
@@ -806,6 +883,7 @@ def ui_data(m):
                 commit=(m.get("commit") or "")[:10], recorded=m.get("recorded"),
                 tests=[[t, m["tests_map"][t]["outcome"]] for t in tests],
                 fns=[[k, s_, e, sorted(t)] for k, s_, e, t in fns], vals=vals, edges=edges, stale=stale,
+                test_code=[i for i, (k, *_) in enumerate(fns) if is_test_code(k)], hide_tests=hiding_tests(m),
                 graph=ui_graph(fidx))
 
 
@@ -880,11 +958,38 @@ def flow_functions():
     return out
 
 
+def raise_cap(test, steps):
+    """'flow run TEST --steps N': re-run one test keeping its first N calls in order, and keep that cap for this test
+    whenever it is traced again (refresh, a full re-trace from 'graph update')."""
+    from . import graph
+    m = load()
+    if test not in m["tests_map"]:
+        sys.exit(f"{test} is not in the recording. 'repomap flow tests' lists the recorded tests.")
+    m.setdefault("trace_opts", {}).setdefault("steps_for", {})[test] = steps
+    with tempfile.TemporaryDirectory() as td:
+        raw = trace(m, [test], Path(td) / "map.json")
+    run = raw.get("calls", {}).get(test)
+    if run is None:
+        sys.exit(f"Could not re-run {test}:\n" + "\n".join(raw["output"].splitlines()[-8:]))
+    save(m)
+    calls = load_calls()
+    calls[test] = run
+    save_calls(calls)
+    if graph.DB.exists():
+        db = graph.connect()
+        with db:
+            graph.put_test_run(db, test, run)
+
+
 def flow(a):
     """'repomap flow': the Flow view's data for editors. tests: recorded tests and their call counts; run TEST: that
     test's calls in order with the values; functions: where each recorded function is and which tests call it."""
     if a.action == "run" and not a.test:
         sys.exit("repomap flow run needs a test, e.g. tests/test_app.py::test_add_task")
+    if a.steps is not None:
+        if a.action != "run":
+            sys.exit("--steps goes with 'repomap flow run TEST'")
+        raise_cap(a.test, a.steps)
     result = {"tests": ui_replay, "functions": flow_functions}.get(a.action, lambda: ui_replay(a.test))()
     if result is None:
         sys.exit("No code graph yet. Run 'repomap record', then 'repomap graph update'.")
@@ -894,7 +999,7 @@ def flow(a):
         print(json.dumps(result, separators=(",", ":")))
     elif a.action == "tests":
         for name, count, cut in result:
-            print(f"{count:5} calls  {name}{'  (cut at the cap)' if cut else ''}")
+            print(f"{count:5} calls  {name}{'  (cut at the cap: flow run TEST --steps N keeps more)' if cut else ''}")
     elif a.action == "functions":
         for f in result:
             print(f"{f['path']}:{f['start']}  {f['key'].split(':', 1)[1]}  in {len(f['tests'])} tests, e.g. {f['tests'][0]}")
@@ -902,6 +1007,10 @@ def flow(a):
         for row in result["rows"]:
             phase = "setup " if result["call_seq"] is not None and row["seq"] < result["call_seq"] else ""
             print(f"{row['seq'] + 1:4} {phase}{'  ' * row['depth']}{row['function'].split(':', 1)[1]}")
+        if result["truncated"]:
+            more = -(-result["steps"] // 1000) * 1000
+            print(f"Cut short: the test made {result['steps']} calls and the recording kept the first "
+                  f"{len(result['rows'])}. To keep them all: repomap flow run {shlex.quote(a.test)} --steps {more}")
 
 
 def call(a):
@@ -1059,12 +1168,19 @@ def main():
     sub = ap.add_subparsers(dest="cmd", required=True)
     r = sub.add_parser("record")
     r.add_argument("--package", default=None)
-    r.add_argument("--tests", default="tests")
+    r.add_argument("--tests", nargs="+", default=["tests"], metavar="PATH",
+                   help="test folders, files or node ids to run (default: tests)")
+    r.add_argument("-k", dest="keyword", metavar="EXPRESSION", help="only tests matching this pytest -k expression")
     r.add_argument("--python", default=None, help="interpreter with pytest (default: ./.venv if present, else this one)")
     r.add_argument("--steps", type=int, default=500,
                    help="call-order rows kept per test in .repomap/calls.json (0 = don't record call order)")
     r.add_argument("--no-values", action="store_true", help="don't store argument and return values per call")
     r.add_argument("--repr-len", type=int, default=300, help="characters kept of each stored value (default 300)")
+    r.add_argument("--trust-repr", action="append", default=[], metavar="PATTERN",
+                   help="let classes matching 'module.Qual' (wildcards allowed, e.g. 'mypkg.*') show their own __repr__ "
+                        "in stored values; others outside the standard library are stored as '<Type object at 0x...>'")
+    r.add_argument("--hide-tests", action="store_true", help="leave test code inside the package (tests/ folders, "
+                   "test_*.py) out of callers in impact and the page, by default")
     r.add_argument("--json", action="store_true")
     i = sub.add_parser("impact")
     i.add_argument("targets", nargs="*")
@@ -1075,10 +1191,14 @@ def main():
     i.add_argument("--level", choices=("line", "function", "class", "module", "file"), default="function",
                    help="with --graph: roll the result up to this level")
     i.add_argument("--cutoff", type=float, default=None, help="with --graph: lowest confidence to report (0.3)")
+    i.add_argument("--hide-tests", action=argparse.BooleanOptionalAction, default=None,
+                   help="leave test code inside the package out of callers and downstream code (default: as recorded)")
     i.add_argument("--json", action="store_true")
     f = sub.add_parser("refresh")
     f.add_argument("--diff", nargs="?", const=None, default=None)
     f.add_argument("--by-file", action="store_true", help="re-run whole test files instead of single tests")
+    f.add_argument("--file-level", action="store_true",
+                   help="re-trace every test that ran a changed file, not only those that ran a changed function")
     f.add_argument("--json", action="store_true")
     sub.add_parser("status").add_argument("--json", action="store_true")
     q = sub.add_parser("query", help="value summaries, callers, tests for a line, or value gaps")
@@ -1103,6 +1223,8 @@ def main():
     fl = sub.add_parser("flow", help="the Flow view's data for editors: recorded tests, one test's calls, functions")
     fl.add_argument("action", choices=["tests", "run", "functions"])
     fl.add_argument("test", nargs="?", default=None, help="run: the test to show")
+    fl.add_argument("--steps", type=int, default=None, metavar="N", help="run: re-run the test keeping its first N "
+                    "calls (the recording keeps 500 per test), and keep N for this test from now on")
     fl.add_argument("--json", action="store_true")
     c = sub.add_parser("call", help="trace one function call with values you give, to follow in the Flow view")
     c.add_argument("expression", nargs="?", help="MODULE:EXPRESSION, e.g. \"taskboard.forms:parse_due('next week', "

@@ -74,3 +74,8 @@
 .fitems li { padding: 1px 0; }
 .val.err { color: var(--un); }
 .flsteps .a { color: var(--var); } .flsteps .r { color: var(--add); } .flsteps .x { color: var(--un); }
+
+/* a test whose call order was cut at the cap on calls per test */
+.flcut { flex-basis: 100%; margin: 4px 0 2px; padding: 6px 10px; border-left: 3px solid var(--chg, #b35900);
+  background: var(--chg-soft, rgba(179, 89, 0, .1)); font-size: 12.5px; line-height: 1.45; }
+.flcut code { font-size: 12px; overflow-wrap: anywhere; }

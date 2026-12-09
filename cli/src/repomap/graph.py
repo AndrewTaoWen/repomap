@@ -342,6 +342,18 @@ CUTOFF = 0.3         # stop walking once confidence drops below this
 WALK_KINDS = ("calls", "calls_by_name", "inherits")
 
 
+TEST_DIRS = {"tests", "test", "testing"}
+
+
+def is_test_code(key):
+    """Code from the project's tests that sits inside the package (PySpark keeps its tests in pyspark/.../tests/):
+    a folder named tests, test or testing, or a file named test_*.py, *_test.py or conftest.py."""
+    parts = key.partition(":")[0].split("/")
+    name = parts[-1]
+    return bool(TEST_DIRS & set(parts[:-1])) or name.startswith("test_") or name.endswith("_test.py") \
+        or name == "conftest.py"
+
+
 def is_public(key):
     """A function a package user could call: no _private segment in its path or name, not nested, not module code."""
     path, _, qualname = key.partition(":")

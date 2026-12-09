@@ -12,7 +12,10 @@ FOLDER_HEAD, FILE_HEAD, PAD = 18, 13, 3
 
 
 def height(n_cells):
-    return 420 + min(680, n_cells)
+    """The layout's height for this many cells (the width is always W). Small repos get up to 1,100; past that it
+    grows about 15 per 100 cells, so a cell keeps roughly 10x10 of room however big the repo is (PySpark's 25,664
+    functions were squeezed into 1,100 before, which gave boxes of no size at all)."""
+    return 420 + max(min(680, n_cells), -(-n_cells * 15 // 100))
 
 
 def squarify(items, x, y, w, h):
@@ -20,8 +23,10 @@ def squarify(items, x, y, w, h):
     out = {}
     items = sorted(items, key=lambda item: (-item[0], item[1]))
     total = sum(weight for weight, _ in items)
-    if not items or w <= 0 or h <= 0:
+    if not items:
         return out
+    if w <= 0 or h <= 0:  # no room left: every item still gets a spot, of no size, so every function has a cell
+        return {name: (x, y, 0, 0) for _, name in items}
     scale = w * h / total
     items = [(weight * scale, name) for weight, name in items]
 
@@ -75,8 +80,8 @@ def layout(keys, order):
 
     def place(node, path, x, y, w, h, depth):
         if isinstance(node, list):  # a file: its functions in a grid, in source order
-            files.append(dict(name=path, x=x, y=y, w=w, h=h))
-            ix, iy, iw, ih = x + PAD, y + FILE_HEAD, w - 2 * PAD, h - FILE_HEAD - PAD
+            files.append(dict(name=path, x=x, y=y, w=max(w, 0), h=max(h, 0)))
+            ix, iy, iw, ih = x + PAD, y + FILE_HEAD, max(w - 2 * PAD, 0), max(h - FILE_HEAD - PAD, 0)
             node = sorted(node, key=lambda key: (order.get(key, 0), key))
             n = len(node)
             cols = max(1, round((n * max(iw, 1) / max(ih, 1)) ** 0.5))
@@ -87,7 +92,7 @@ def layout(keys, order):
                 cells[key] = [round(ix + c * cw, 2), round(iy + r * ch, 2), round(cw, 2), round(ch, 2)]
             return
         if path:
-            folders.append(dict(name=path, x=x, y=y, w=w, h=h, depth=depth))
+            folders.append(dict(name=path, x=x, y=y, w=max(w, 0), h=max(h, 0), depth=depth))
             x, y, w, h = x + PAD, y + FOLDER_HEAD, w - 2 * PAD, h - FOLDER_HEAD - PAD
         spots = squarify([(weight(child), name) for name, child in node.items()], x, y, w, h)
         for name, (cx, cy, cw, ch) in spots.items():
@@ -108,9 +113,9 @@ def group_layout(groups, order):
     for name, (x, y, w, h) in spots.items():
         x, y, w, h = x + 1, y + 1, w - 2, h - 2
         group = by_name[name]
-        boxes.append(dict(id=group["id"], name=group["name"], size=group["size"], x=x, y=y, w=w, h=h))
+        boxes.append(dict(id=group["id"], name=group["name"], size=group["size"], x=x, y=y, w=max(w, 0), h=max(h, 0)))
         members = tree_[name]
-        ix, iy, iw, ih = x + PAD, y + FOLDER_HEAD, w - 2 * PAD, h - FOLDER_HEAD - PAD
+        ix, iy, iw, ih = x + PAD, y + FOLDER_HEAD, max(w - 2 * PAD, 0), max(h - FOLDER_HEAD - PAD, 0)
         cols = max(1, round((len(members) * max(iw, 1) / max(ih, 1)) ** 0.5))
         rows = -(-len(members) // cols)
         cw, ch = iw / cols, ih / rows

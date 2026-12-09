@@ -26,11 +26,14 @@ Output JSON:
              from 0, depth 1 means called from test code (or from code outside the package), parent_seq is the
              caller's row. args maps name -> {"type", "repr"}, ret is {"type", "repr"}, raised is the exception
              type that left the function, or null. self/cls keep only their type. At most REPOMAP_STEPS rows per
-             test (default 500, 0 turns call order off); REPOMAP_VALUES=0 drops args/ret; REPOMAP_REPR sets the
-             repr length (default 300). Values come from your tests, so they can hold fixture secrets: keep the
-             output local.
+             test (default 500, 0 turns call order off), or the test's own cap in REPOMAP_STEPS_FOR (a JSON
+             object of nodeid -> cap); "steps" counts every call, so it is larger than the rows kept when
+             "truncated" is true. REPOMAP_VALUES=0 drops args/ret; REPOMAP_REPR sets the
+             repr length (default 300). A value whose __repr__ is not from the standard library is stored as
+             '<module.Qual object at 0x...>', since such a __repr__ can change state, unless REPOMAP_TRUST_REPR
+             names its class. Values come from your tests, so they can hold fixture secrets: keep the output local.
 """
-import contextlib, json, os, reprlib, sys
+import collections.abc, contextlib, dataclasses, fnmatch, json, os, reprlib, sys, sysconfig
 from collections import defaultdict
 
 import pytest
@@ -44,18 +47,85 @@ OUT = os.environ.get("REPOMAP_OUT", "repomap.json")
 EDGES = os.environ.get("REPOMAP_EDGES") == "1"  # also record caller -> callee edges (slower)
 SAMPLES = int(os.environ.get("REPOMAP_SAMPLES", "30"))  # calls per function per test that get value summaries
 STEPS = int(os.environ.get("REPOMAP_STEPS", "500"))  # call-order rows kept per test; 0 = don't record call order
+STEPS_FOR = json.loads(os.environ.get("REPOMAP_STEPS_FOR") or "{}")  # nodeid -> its own cap ('flow run --steps')
+CALL_ORDER = bool(STEPS or any(STEPS_FOR.values()))
 VALUES = os.environ.get("REPOMAP_VALUES", "1") != "0"  # store a short repr of each call's arguments and result
 REPR_LEN = int(os.environ.get("REPOMAP_REPR", "300"))
-# reprlib cuts each piece on its own (a long string or object in the middle of a list); let every piece be as long
-# as the whole value may be, and keep up to 20 items of a collection, so the cut happens once, at the end
-_repr = reprlib.Repr(maxlevel=3, maxstring=REPR_LEN, maxother=REPR_LEN, maxlist=20, maxtuple=20, maxdict=20,
-                     maxset=20, maxfrozenset=20, maxdeque=20, maxarray=20, maxlong=60)
+# classes whose own __repr__ may run, as fnmatch patterns on 'module.Qual' (record --trust-repr), comma-separated
+TRUSTED = [p for p in os.environ.get("REPOMAP_TRUST_REPR", "").split(",") if p]
+STDLIB_MODULES = set(sys.stdlib_module_names) | {"builtins"}
+STDLIB_DIR = sysconfig.get_paths()["stdlib"] + os.sep
 
 
 def type_name(value):
     """'int' for builtins, 'module.Qual' for everything else."""
     cls = type(value)
     return cls.__qualname__ if cls.__module__ == "builtins" else f"{cls.__module__}.{cls.__qualname__}"
+
+
+def repr_is_safe(value):
+    """Whether asking this value for its text form can only describe it. A __repr__ written outside the standard
+    library can do anything: PySpark's RDD.__repr__ builds the Java side of the RDD, which changed what 11 of its
+    tests read. Those values are recorded as '<module.Qual object at 0x...>' unless their class is trusted."""
+    cls = type(value)
+    if cls.__module__ == "builtins":
+        return True
+    name = f"{cls.__module__}.{cls.__qualname__}"
+    if any(fnmatch.fnmatchcase(name, pattern) for pattern in TRUSTED):
+        return True
+    owner = next((c for c in cls.__mro__ if "__repr__" in c.__dict__), object)
+    if owner is object or owner.__module__.split(".")[0] in STDLIB_MODULES:
+        return True  # the default '<X object at 0x...>', or a standard-library class (datetime, Decimal, Path, Enum)
+    code = getattr(owner.__dict__["__repr__"], "__code__", None)
+    # written by the standard library for this class: a namedtuple's or a dataclass's (its fields are checked apart)
+    return bool(code and code.co_filename.startswith(STDLIB_DIR))
+
+
+def contents(value):
+    """The values a container's or a dataclass's own repr would show, or None for anything else."""
+    if dataclasses.is_dataclass(value) and not isinstance(value, type):
+        return [getattr(value, f.name, None) for f in dataclasses.fields(value) if f.repr]
+    if isinstance(value, collections.abc.Mapping):
+        return [part for item in list(value.items())[:200] for part in item]
+    if isinstance(value, (list, tuple, set, frozenset, collections.abc.Set, collections.abc.Sequence)) \
+            and not isinstance(value, (str, bytes, bytearray, memoryview, range)):
+        return list(value)[:200]
+    return None
+
+
+def safe_all_the_way(value, depth=4):
+    """repr_is_safe for the value and everything its repr would show, a few levels deep."""
+    if not repr_is_safe(value):
+        return False
+    inner = contents(value)
+    if inner is None:
+        return True
+    return depth > 0 and all(safe_all_the_way(item, depth - 1) for item in inner)
+
+
+def opaque(value):
+    return f"<{type_name(value)} object at {id(value):#x}>"
+
+
+class SafeRepr(reprlib.Repr):
+    """reprlib.Repr that never calls a __repr__ it can't vouch for (repr_is_safe), at any depth of a collection."""
+
+    def repr1(self, value, level):
+        if not repr_is_safe(value):
+            return opaque(value)
+        return super().repr1(value, level)
+
+    def repr_instance(self, value, level):
+        # not a builtin collection reprlib takes apart itself: its own repr will show what it holds, so check that
+        if contents(value) is not None and not safe_all_the_way(value):
+            return opaque(value)
+        return super().repr_instance(value, level)
+
+
+# reprlib cuts each piece on its own (a long string or object in the middle of a list); let every piece be as long
+# as the whole value may be, and keep up to 20 items of a collection, so the cut happens once, at the end
+_repr = SafeRepr(maxlevel=3, maxstring=REPR_LEN, maxother=REPR_LEN, maxlist=20, maxtuple=20, maxdict=20,
+                 maxset=20, maxfrozenset=20, maxdeque=20, maxarray=20, maxlong=60)
 
 
 def short(value):
@@ -133,6 +203,7 @@ class Recorder:
         self.calls_out = {}  # nodeid -> {"steps", "truncated", "rows"}
         self.rows = None  # call-order rows of the running test, or None outside tests
         self.steps = 0
+        self.cap = STEPS  # the running test's cap on rows
         self.stack = []  # [code, seq] of package frames currently running, innermost last
         self.suspended = {}  # id(generator frame) -> seq, so a resumed generator continues its own row
         self.phase_seq = {"call": None, "teardown": None}  # row where the test body and teardown begin
@@ -197,7 +268,7 @@ class Recorder:
     def push(self, code, frame, names):
         """Enter a package function: add its call-order row (while under the cap) and put it on the stack."""
         seq = None
-        if self.steps < STEPS:
+        if self.steps < self.cap:
             seq = len(self.rows)
             parent = next((row_seq for _, row_seq in reversed(self.stack) if row_seq is not None), None)
             args = None
@@ -265,18 +336,21 @@ class Recorder:
         mon.register_callback(TOOL, E.PY_RETURN, self.on_return)
         mon.register_callback(TOOL, E.RAISE, self.on_raise)
         events = E.LINE | E.PY_START | E.PY_RETURN | E.RAISE
-        if STEPS:
+        if CALL_ORDER:
             mon.register_callback(TOOL, E.PY_UNWIND, self.on_unwind)
             mon.register_callback(TOOL, E.PY_YIELD, self.on_yield)
             mon.register_callback(TOOL, E.PY_RESUME, self.on_resume)
             events |= E.PY_UNWIND | E.PY_YIELD | E.PY_RESUME
         mon.set_events(TOOL, events)
 
-    def begin_test(self):
+    def begin_test(self, nodeid=None):
         self.lines = set()
         self.calls.clear()
-        if STEPS:
+        self.cap = STEPS_FOR.get(nodeid, STEPS)
+        if CALL_ORDER and self.cap:
             self.rows, self.steps, self.stack, self.suspended = [], 0, [], {}
+        else:
+            self.rows = None
         self.phase_seq = {"call": None, "teardown": None}
         mon.restart_events()
 
@@ -290,7 +364,7 @@ class Recorder:
         self.lines = None
         if self.rows is not None:
             # the same list keeps growing if teardown still runs after a failed call phase
-            self.calls_out[nodeid] = {"steps": self.steps, "truncated": self.steps > STEPS, "rows": self.rows,
+            self.calls_out[nodeid] = {"steps": self.steps, "truncated": self.steps > self.cap, "rows": self.rows,
                                       "call_seq": self.phase_seq["call"], "teardown_seq": self.phase_seq["teardown"]}
 
     @contextlib.contextmanager
@@ -326,7 +400,7 @@ def pytest_configure(config):
 
 @pytest.hookimpl(tryfirst=True)
 def pytest_runtest_setup(item):
-    REC.begin_test()
+    REC.begin_test(item.nodeid)
     info = getattr(item, "_fixtureinfo", None)
     keys = []
     for name in getattr(item, "fixturenames", ()):
