@@ -3,6 +3,7 @@ Moore, 2004) over the call arrows impact uses. Deterministic: the same graph alw
 
 Functions with no calls in or out stay with their own file, so every function lands in exactly one group.
 """
+import heapq
 from collections import defaultdict
 
 from .graphmetrics import call_maps, units
@@ -21,7 +22,12 @@ def weights(db):
 
 
 def merge(edges):
-    """Greedy modularity merging. edges: {(a, b): weight}. Returns {node: community}, community = smallest member."""
+    """Greedy modularity merging. edges: {(a, b): weight}. Returns {node: community}, community = smallest member.
+
+    Each step folds the pair with the largest gain (ties: the smallest pair by name). The candidate pairs sit in a
+    heap and are checked again when they come up, so a merge only pushes the few pairs whose gain it can raise.
+    That keeps it fast on tens of thousands of functions (PySpark: 85 s before, when every pair was rescanned after
+    each merge)."""
     total = sum(edges.values())
     if not total:
         return {}
@@ -33,18 +39,29 @@ def merge(edges):
         a[x] += share
         a[y] += share
     members = {node: [node] for node in a}
-    while True:
-        best = None
-        for i in sorted(e):
-            for j in sorted(e[i]):
-                if i < j:
-                    gain = 2 * (e[i][j] - a[i] * a[j])
-                    if gain > 1e-12 and (best is None or gain > best[0] + 1e-12):
-                        best = (gain, i, j)
-        if best is None:
+
+    def gain(i, j):
+        # rounded so float noise in the last bits can't reorder pairs whose gains are really equal
+        return round(2 * (e[i][j] - a[i] * a[j]), 12)
+
+    heap = [(-gain(i, j), i, j) for i in e for j in e[i] if i < j]
+    heapq.heapify(heap)
+    while heap:
+        neg_gain, i, j = heapq.heappop(heap)
+        if i not in members or j not in members or j not in e[i]:
+            continue  # one side was folded into another group since
+        now = gain(i, j)
+        if now != -neg_gain:
+            # a merge since this was pushed lowered it (a merge only raises a pair's gain where it adds to the pair's
+            # shared arrows, and those pairs are pushed again then), so a stored gain is never below the real one
+            # and the real best pair is the first one whose stored gain is still right
+            heapq.heappush(heap, (-now, i, j))
+            continue
+        if now <= 1e-12:
             break
-        _, i, j = best  # fold j into i (i < j keeps the smallest member as the name)
-        for k, share in e.pop(j).items():
+        # fold j into i (i < j keeps the smallest member as the name)
+        moved = e.pop(j)
+        for k, share in moved.items():
             e[k].pop(j, None)
             if k != i:
                 e[i][k] = e[i].get(k, 0) + share
@@ -52,6 +69,9 @@ def merge(edges):
         e[i].pop(i, None)
         a[i] += a.pop(j)
         members[i] += members.pop(j)
+        for k in moved:
+            if k != i and k in e[i]:
+                heapq.heappush(heap, (-gain(i, k), min(i, k), max(i, k)))
     return {node: community for community, nodes in members.items() for node in nodes}
 
 
