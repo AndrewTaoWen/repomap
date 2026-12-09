@@ -36,3 +36,67 @@ def test_merge_is_order_independent():
     assert forward == backward
     assert len({forward[n] for n in "abc"}) == 1 and len({forward[n] for n in "xyz"}) == 1
     assert forward["a"] != forward["x"]
+
+
+def reference_merge(edges):
+    """The plain version of greedy modularity merging: rescan every pair after each merge. Slow, but obviously
+    right, so the fast version must give exactly the same groups."""
+    from collections import defaultdict
+    total = sum(edges.values())
+    if not total:
+        return {}
+    e, a = defaultdict(dict), defaultdict(float)
+    for (x, y), w in edges.items():
+        share = w / (2 * total)
+        e[x][y] = e[x].get(y, 0) + share
+        e[y][x] = e[y].get(x, 0) + share
+        a[x] += share
+        a[y] += share
+    members = {node: [node] for node in a}
+    while True:
+        best = None
+        for i in sorted(e):
+            for j in sorted(e[i]):
+                if i < j:
+                    gain = round(2 * (e[i][j] - a[i] * a[j]), 12)
+                    if gain > 1e-12 and (best is None or gain > best[0]):
+                        best = (gain, i, j)
+        if best is None:
+            break
+        _, i, j = best
+        for k, share in e.pop(j).items():
+            e[k].pop(j, None)
+            if k != i:
+                e[i][k] = e[i].get(k, 0) + share
+                e[k][i] = e[k].get(i, 0) + share
+        e[i].pop(i, None)
+        a[i] += a.pop(j)
+        members[i] += members.pop(j)
+    return {node: community for community, nodes in members.items() for node in nodes}
+
+
+def test_fast_merge_gives_the_same_groups_as_rescanning_every_pair():
+    import random
+    for seed in range(150):
+        rng = random.Random(seed)
+        size = rng.randint(4, 60)
+        edges = {}
+        for _ in range(rng.randint(3, 200)):
+            x, y = sorted(rng.sample(range(size), 2))
+            pair = (f"f{x:03d}", f"f{y:03d}")
+            edges[pair] = edges.get(pair, 0) + rng.choice([1.0, 1.0, 2.0])
+        assert coupling.merge(edges) == reference_merge(edges), f"seed {seed}"
+
+
+def test_merge_handles_thousands_of_functions_quickly():
+    """12,000 arrows between 4,000 functions: about 15 s when every pair was rescanned, well under 2 s now."""
+    import random, time
+    rng = random.Random(1)
+    edges = {}
+    for _ in range(12000):
+        x, y = sorted(rng.sample(range(4000), 2))
+        edges[(f"f{x:05d}", f"f{y:05d}")] = 1.0
+    started = time.perf_counter()
+    groups = coupling.merge(edges)
+    assert time.perf_counter() - started < 2
+    assert len(set(groups.values())) < 4000
