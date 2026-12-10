@@ -112,12 +112,44 @@ def opaque(value):
     return f"<{type_name(value)} object at {id(value):#x}>"
 
 
+def model_fields(value):
+    """[(name, value)] of a pydantic model's fields, read straight from the instance, or None for anything else.
+    Its own __repr__ is pydantic's, outside the standard library, so it is never called; but a model only holds
+    its fields, so the page can show 'Item(name='Foo', price=3.5)' without running any of its code. Found by looking
+    in the class dictionaries, never through getattr, which a class could hook."""
+    cls = type(value)
+    declared = None
+    for klass in cls.__mro__:
+        found = klass.__dict__.get("__pydantic_fields__")  # pydantic 2
+        if found is None:
+            found = klass.__dict__.get("__fields__")  # pydantic 1
+            found = found if isinstance(found, dict) and "__fields_set__" in klass.__dict__ else None
+        if isinstance(found, dict):
+            declared = found
+            break
+    if declared is None:
+        return None
+    try:
+        stored = object.__getattribute__(value, "__dict__")
+    except AttributeError:
+        return None
+    return [(name, stored[name]) for name, info in declared.items()
+            if name in stored and getattr(type(info), "__module__", "").startswith("pydantic")
+            and getattr(info, "repr", True) is not False]  # a pydantic FieldInfo: Field(repr=False) hides it
+
+
 class SafeRepr(reprlib.Repr):
     """reprlib.Repr that never calls a __repr__ it can't vouch for (repr_is_safe), at any depth of a collection."""
 
     def repr1(self, value, level):
         if not repr_is_safe(value):
-            return opaque(value)
+            fields = model_fields(value)
+            if fields is None:
+                return opaque(value)
+            if level <= 0:
+                return f"{type(value).__name__}(...)"
+            return f"{type(value).__name__}(" + ", ".join(
+                f"{name}={self.repr1(field, level - 1)}" for name, field in fields) + ")"
         return super().repr1(value, level)
 
     def repr_instance(self, value, level):
