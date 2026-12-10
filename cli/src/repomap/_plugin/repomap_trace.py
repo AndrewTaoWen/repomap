@@ -62,6 +62,27 @@ STDLIB_MODULES = set(sys.stdlib_module_names) | {"builtins"}
 STDLIB_DIR = sysconfig.get_paths()["stdlib"] + os.sep
 
 
+# test code, as 'repomap' counts it everywhere (graph.is_test_code): a file in a tests/, test/ or testing/ folder, or
+# named test_*.py, *_test.py or conftest.py, inside the repo but not in a virtualenv. SQLAlchemy keeps its tests in
+# test/, so checking for '/tests/' alone gave its recording no arrows from tests.
+TEST_DIRS = {"tests", "test", "testing"}
+REPO_DIR = os.getcwd() + os.sep
+_test_files = {}
+
+
+def is_test_file(filename):
+    found = _test_files.get(filename)
+    if found is None:
+        found = False
+        if filename.startswith(REPO_DIR) and "site-packages" not in filename:
+            parts = filename[len(REPO_DIR):].split(os.sep)
+            name = parts[-1]
+            found = bool(TEST_DIRS & set(parts[:-1])) or name.startswith("test_") or name.endswith("_test.py") \
+                or name == "conftest.py"
+        _test_files[filename] = found
+    return found
+
+
 def type_name(value):
     """'int' for builtins, 'module.Qual' for everything else."""
     cls = type(value)
@@ -257,7 +278,7 @@ class Recorder:
             if back is not None:
                 cc = back.f_code
                 caller = self.key(cc) if self.is_mine(cc) else (
-                    "<test>" if os.sep + "tests" + os.sep in cc.co_filename else None)
+                    "<test>" if is_test_file(cc.co_filename) else None)
                 if caller:
                     self.edges.add((caller, self.key(code)))
         frame = sys._getframe(1)

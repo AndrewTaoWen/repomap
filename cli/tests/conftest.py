@@ -23,12 +23,13 @@ def repomap(cwd, *a):
 
 @pytest.fixture(scope="session")
 def recorded(tmp_path_factory):
+    """shopkit recorded without the code graph, so tests can check what 'graph update' builds."""
     d = tmp_path_factory.mktemp("shop") / "shopkit"
     shutil.copytree(SHOPKIT, d, ignore=shutil.ignore_patterns("__pycache__", ".repomap", ".pytest_cache"))
     git(d, "init", "-q")
     git(d, "add", "-A")
     git(d, "commit", "-qm", "init")
-    repomap(d, "record", "--package", "src/shopkit", "--python", sys.executable)
+    repomap(d, "record", "--package", "src/shopkit", "--python", sys.executable, "--no-graph")
     return d
 
 
