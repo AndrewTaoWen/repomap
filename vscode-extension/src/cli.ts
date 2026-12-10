@@ -30,7 +30,11 @@ export interface RecordedFunction {
   path: string;
   start: number;
   end: number;
+  /** tests whose call order includes it, fewest calls first */
   tests: string[];
+  /** tests that ran any of its lines; more than tests.length when it runs past a test's call-order cap
+   *  (missing in recordings made before this was added) */
+  ran_by?: number;
 }
 
 /** The shape of child_process.execFile that runCli needs, so tests can pass a fake. */

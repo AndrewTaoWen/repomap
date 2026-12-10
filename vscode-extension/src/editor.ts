@@ -6,7 +6,7 @@ import { callTemplate, callablesIn } from "./calls";
 import { findDefinition, functionAt, relativePath } from "./follow";
 import { FlowPanel } from "./panel";
 import { nameOf } from "./prompts";
-import { hoverMarkdown, testsLensTitle } from "./values";
+import { hoverMarkdown, testsLensTitle, testsLensTooltip } from "./values";
 
 export const SHOW_FUNCTION = "repomap.showFunction";
 export const PICK_TEST = "repomap.pickTest";
@@ -45,7 +45,7 @@ export class RecordedLenses implements vscode.CodeLensProvider, vscode.HoverProv
     for (const f of functions) {
       if (f.path !== file) continue;
       const range = new vscode.Range(f.start - 1, 0, f.start - 1, 0);
-      lenses.push(new vscode.CodeLens(range, { title: testsLensTitle(f), command: PICK_TEST, arguments: [f.key, f.tests], tooltip: "Pick a test to follow through this function" }));
+      lenses.push(new vscode.CodeLens(range, { title: testsLensTitle(f), command: PICK_TEST, arguments: [f.key, f.tests], tooltip: testsLensTooltip(f) }));
       lenses.push(new vscode.CodeLens(range, { title: "show flow", command: SHOW_FUNCTION, arguments: [f.key, f.tests[0]], tooltip: `Its first call in ${f.tests[0]}` }));
     }
     return lenses;

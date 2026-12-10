@@ -974,24 +974,51 @@ def ui_replay(test=None):
 
 def flow_functions():
     """Every function in the code graph that some recorded test calls, for editors: where it is in the repo
-    (path, first and last line) and the tests whose call order includes it, fewest calls first."""
+    (path, first and last line), the tests whose call order includes it, fewest calls first, and ran_by, how many
+    tests ran any of its lines. ran_by is the count to show: call order keeps only each test's first calls (500 by
+    default), so a function that runs late in long tests is in fewer call orders than tests that run it. Nested
+    functions ('outer.<locals>.inner') are listed too; lambdas and comprehensions are not."""
     from . import graph
     if not graph.DB.exists():
         return None
-    prefix = load()["prefix"]
+    m = load()
+    prefix = m["prefix"]
     db = graph.connect()
     steps = dict(db.execute("SELECT test, steps FROM test_runs WHERE steps > 0"))
     callers = {}
     for test, function in db.execute("SELECT DISTINCT test, function FROM test_calls"):
         if test in steps:
             callers.setdefault(function, set()).add(test)
-    out = []
+    listed = []
     for key, file, start, end in db.execute("SELECT key, file, start, \"end\" FROM dots WHERE kind = 'function' "
-                                            "AND key NOT LIKE '%<locals>%' ORDER BY file, start"):
+                                            "ORDER BY file, start"):
+        if key.rsplit(".", 1)[-1].startswith("<"):  # <lambda>, <genexpr>, <listcomp>: not a 'def' to put a lens on
+            continue
         tests = sorted(callers.get(key, ()), key=lambda t: (steps[t], t))
         if tests:
-            out.append(dict(key=key, path=prefix + file, start=start, end=end, tests=tests))
-    return out
+            listed.append(dict(key=key, path=prefix + file, start=start, end=end, tests=tests))
+    ran_by = tests_running_lines(m, listed)
+    for entry in listed:
+        entry["ran_by"] = max(len(ran_by[entry["key"]]), len(entry["tests"]))
+    return listed
+
+
+def tests_running_lines(m, entries):
+    """{key: tests that ran any line from start to end} for the given functions, one pass over each file's lines."""
+    by_file = lines_index(m)
+    found = defaultdict(set)
+    per_file = defaultdict(list)
+    for entry in entries:
+        per_file[entry["path"][len(m["prefix"]):]].append(entry)
+    for rel, in_file in per_file.items():
+        keys_at_line = defaultdict(list)
+        for entry in in_file:
+            for line in range(entry["start"], entry["end"] + 1):
+                keys_at_line[line].append(entry["key"])
+        for test, line in by_file.get(rel, ()):
+            for key in keys_at_line.get(line, ()):
+                found[key].add(test)
+    return found
 
 
 def raise_cap(test, steps):
