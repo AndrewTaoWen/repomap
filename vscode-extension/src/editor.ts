@@ -3,6 +3,7 @@
 // first recorded call took and gave back.
 import * as vscode from "vscode";
 import { callTemplate, callablesIn } from "./calls";
+import { compiledLensTitle, compiledTwin } from "./compiled";
 import { findDefinition, functionAt, relativePath } from "./follow";
 import { FlowPanel } from "./panel";
 import { nameOf } from "./prompts";
@@ -35,6 +36,11 @@ export class RecordedLenses implements vscode.CodeLensProvider, vscode.HoverProv
     if (!vscode.workspace.getConfiguration("repomap").get<boolean>("codeLens", true)) return [];
     const { file, functions } = await this.functionsIn(document);
     const lenses: vscode.CodeLens[] = [];
+    const twin = file ? compiledTwin(document.uri.fsPath) : undefined;
+    if (twin) {  // the tests run the compiled copy, so this file's functions have no recorded tests
+      lenses.push(new vscode.CodeLens(new vscode.Range(0, 0, 0, 0), { title: compiledLensTitle(twin), command: "",
+        tooltip: `Python imports ${twin}, built from this file. Rebuild it (for example 'pip install -e .') after editing.` }));
+    }
     if (file) {  // any top-level function or method can be called with values you choose, tested or not
       for (const f of callablesIn(document.getText()).filter(f => !f.name.startsWith("test_"))) {  // not the tests themselves
         const range = new vscode.Range(f.line, 0, f.line, 0);
