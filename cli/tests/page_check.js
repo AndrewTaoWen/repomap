@@ -11,6 +11,7 @@
 //   flowmenu TEST  right-click a box and a line of TEST with a host that can open code: the options, where they ask
 //                  to go, that Escape and the keyboard work, and the code preview
 //   flowstrip TEST  follow TEST with the step controls in a strip of their own, as in the VS Code panel
+//   shown          pick the Map view, then each Graph view in turn: which of the page's view areas can be seen
 //   flowfind TEST FUNCTION   follow TEST, find FUNCTION by name, then open its line in the list: where it landed,
 //                  the note, and the whole values shown in the panel and in the opened line
 const {chromium} = require("playwright");
@@ -175,6 +176,21 @@ const {chromium} = require("playwright");
       panelItems: await page.$$eval("#flstep .fitems", lists => lists.map(list => [...list.children].map(item => item.textContent))),
       opened: await page.$eval(`#flsteps li[data-k="${step}"] .flfull`, e => !e.hidden && e.innerText),
       expanded: await page.$eval(`#flsteps li[data-k="${step}"] .flx`, e => e.getAttribute("aria-expanded"))};
+    console.log(JSON.stringify(report));
+    await browser.close();
+    return;
+  }
+  if (view === "shown") {
+    // an area counts as seen when the browser lays it out at all, whatever its 'hidden' attribute says
+    const seen = () => page.$$eval("#pkgs, #graph, #flow, #rg", els => els.filter(e => getComputedStyle(e).display !== "none").map(e => e.id));
+    const report = {errors};
+    await page.click('[data-view="map"]');
+    report.map = await seen();
+    await page.click('[data-view="graph"]');
+    for (const graphView of ["flow", "overview", "neighborhood", "replay", "change"]) {
+      await page.click(`[data-gview="${graphView}"]`);
+      report[graphView] = await seen();
+    }
     console.log(JSON.stringify(report));
     await browser.close();
     return;

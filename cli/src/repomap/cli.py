@@ -129,7 +129,9 @@ def selection(m):
     return [*test_paths(m), *(["-k", m["keyword"]] if m.get("keyword") else [])]
 
 
-def trace(m, test_args, out, plugin=None, extra_env=None):
+def trace(m, test_args, out, plugin=None, extra_env=None, progress=None):
+    """Run the tests under the tracer and return what it wrote to out. With progress (a label such as 'Recording'),
+    show how many tests have finished while it runs."""
     opts = m.get("trace_opts", {})
     env = {**os.environ, "PYTHONPATH": os.pathsep.join([str(Path(m["package"]).parent), str(PLUGIN),
                                                         os.environ.get("PYTHONPATH", "")]),
@@ -142,10 +144,78 @@ def trace(m, test_args, out, plugin=None, extra_env=None):
            **(extra_env or {})}
     cmd = [m["python"], "-m", "pytest", "-q", "-p", "no:cacheprovider", "-p", "no:randomly", "-o", "addopts=",
            "-p", "repomap_trace", *(["-p", plugin] if plugin else []), *test_args]
-    p = subprocess.run(cmd, env=env, capture_output=True, text=True)
+    returncode, stdout, stderr = run_showing_progress(cmd, env, Path(out).parent / "progress", label=progress)
     if not Path(out).exists():
-        sys.exit(f"Tracing failed:\n{p.stdout[-2000:]}\n{p.stderr[-2000:]}")
-    return {**json.loads(Path(out).read_text()), "exit": p.returncode, "output": p.stdout + p.stderr}
+        sys.exit(f"Tracing failed:\n{stdout[-2000:]}\n{stderr[-2000:]}")
+    return {**json.loads(Path(out).read_text()), "exit": returncode, "output": stdout + stderr}
+
+
+PROGRESS_EVERY_SECONDS = 30  # how often a progress line is printed when stderr is not a terminal
+
+
+def duration(seconds):
+    """'45s', '4m 10s' or '1h 05m': short enough for a progress line."""
+    seconds = int(seconds)
+    if seconds < 60:
+        return f"{seconds}s"
+    if seconds < 3600:
+        return f"{seconds // 60}m {seconds % 60:02d}s"
+    return f"{seconds // 3600}h {seconds % 3600 // 60:02d}m"
+
+
+def progress_line(label, done, total, elapsed):
+    """'Recording: 1,234 of 3,709 tests (33%), 4m 10s so far, about 8m 20s left'."""
+    line = f"{label}: {done:,} of {total:,} tests"
+    if total:
+        line += f" ({100 * done // total}%)"
+    line += f", {duration(elapsed)} so far"
+    if 0 < done < total:
+        line += f", about {duration(elapsed / done * (total - done))} left"
+    return line
+
+
+def run_showing_progress(cmd, env, progress_path, label=None):
+    """Run pytest and return (exit code, stdout, stderr). With a label, the traced run writes 'done total' to
+    progress_path and a progress line goes to stderr: rewritten in place on a terminal, every
+    PROGRESS_EVERY_SECONDS otherwise (a log file or CI), with a last line when the run ends."""
+    if not label:
+        p = subprocess.run(cmd, env=env, capture_output=True, text=True)
+        return p.returncode, p.stdout, p.stderr
+    progress_path = Path(progress_path)
+    progress_path.unlink(missing_ok=True)
+    on_terminal = sys.stderr.isatty()
+    started, shown_at, shown = time.monotonic(), time.monotonic(), ""
+
+    def current_line():
+        try:
+            done, total = map(int, progress_path.read_text().split())
+        except (OSError, ValueError):
+            return None  # not collected yet
+        return progress_line(label, done, total, time.monotonic() - started)
+
+    with tempfile.TemporaryFile("w+") as out_file, tempfile.TemporaryFile("w+") as err_file:
+        process = subprocess.Popen(cmd, env={**env, "REPOMAP_PROGRESS": str(progress_path)},
+                                   stdout=out_file, stderr=err_file, text=True)
+        while process.poll() is None:
+            time.sleep(0.5)
+            line = current_line()
+            if line and on_terminal:
+                sys.stderr.write("\r" + line.ljust(len(shown)))
+                shown = line
+            elif line and time.monotonic() - shown_at >= PROGRESS_EVERY_SECONDS:
+                sys.stderr.write(line + "\n")
+                shown_at = time.monotonic()
+            sys.stderr.flush()
+        line = current_line()
+        if on_terminal and shown:
+            sys.stderr.write("\r" + " " * len(shown) + "\r")
+        elif line and not on_terminal:
+            sys.stderr.write(line + "\n")  # where the log ends up: how many ran and how long it took
+        sys.stderr.flush()
+        progress_path.unlink(missing_ok=True)
+        out_file.seek(0)
+        err_file.seek(0)
+        return process.returncode, out_file.read(), err_file.read()
 
 
 def check_source(m):
@@ -194,6 +264,46 @@ def package_files(m):
     return sorted(str(p) for p in Path(m["package"]).rglob("*.py"))
 
 
+COMPILED_SUFFIXES = (".so", ".pyd")
+
+
+def compiled_twin(path):
+    """The compiled extension built from this .py file, if one sits next to it ('_row_cy.cpython-313-x86_64-linux-gnu.so'
+    beside '_row_cy.py', as Cython builds SQLAlchemy). Python imports the compiled copy, so the tests never run this
+    file's lines, and an edit to it changes nothing until the extension is rebuilt."""
+    path = Path(path)
+    if path.suffix != ".py" or not path.parent.is_dir():
+        return None
+    for other in sorted(path.parent.iterdir()):
+        if other.suffix in COMPILED_SUFFIXES and other.name.split(".")[0] == path.stem:
+            return other.name
+    return None
+
+
+def compiled_files(m, keys=None):
+    """{file as recorded ('pkg/x.py'): its compiled twin} for the package files that have one; with keys, only the
+    files those function keys are in."""
+    wanted = None if keys is None else {key.split(":", 1)[0] for key in keys}
+    found = {}
+    for path in package_files(m):
+        rel = path[len(m.get("prefix", "")):]
+        if wanted is not None and rel not in wanted:
+            continue
+        twin = compiled_twin(path)
+        if twin:
+            found[rel] = twin
+    return found
+
+
+def print_compiled(compiled):
+    """The note impact and record print about compiled files."""
+    if compiled:
+        print("\nCompiled: the tests run the compiled copy of these files, not the .py, so their functions show no "
+              "tests here.\nAn edit to one changes nothing until you rebuild it.")
+        for rel, twin in sorted(compiled.items()):
+            print(f"  {rel}  (runs as {twin})")
+
+
 # ---------- record ----------
 
 def guess_package():
@@ -240,7 +350,7 @@ def record(a):
     with tempfile.TemporaryDirectory() as td:
         if getattr(a, "keyword", None):
             m["keyword"] = a.keyword
-        raw = trace(m, selection(m), Path(td) / "map.json")
+        raw = trace(m, selection(m), Path(td) / "map.json", progress="Recording")
     if getattr(a, "keep", False):  # replacing a recording that works: only by one that ran
         check_ran(raw)
     m.update(prefix=package_prefix(m["package"]), tests_map=raw["tests"], functions=raw["functions"],
@@ -255,6 +365,7 @@ def record(a):
     elif not getattr(a, "quiet", False):
         print(f"Recorded {res['tests']} tests, {res['functions']} functions, {res['edges']} call edges "
               f"in {res['seconds']:.0f}s -> {MEM}")
+        print_compiled(compiled_files(m))
     return res
 
 
@@ -408,12 +519,14 @@ def compute_impact(m, targets=(), diff=None, use_diff=True, depth=2, hide_tests=
     for tf in test_files:
         tests |= {t for t in m["tests_map"] if t.startswith(tf)} or {tf}
     layers = callers_of(m, {k for k in keys if not k.endswith(">")}, depth, hide_tests)
-    unknown = sorted(k for k in keys if not per_key.get(k) and not k.endswith(">"))
+    compiled = compiled_files(m, keys)
+    unknown = sorted(k for k in keys if not per_key.get(k) and not k.endswith(">")
+                     and k.split(":", 1)[0] not in compiled)  # compiled code is run, just not seen
     stale = sorted(f for f, h in m["hashes"].items() if file_hash(f) != h)
     return dict(source=source, changed=sorted(keys), changed_tests={k: len(v) for k, v in per_key.items()},
                 test_files=sorted(test_files), callers=[sorted(l) for l in layers], tests=sorted(tests),
                 untested=unknown, unmatched=unmatched, files_changed_since_record=stale,
-                in_spark_workers={key: sorted(users) for key, users in shipped.items()},
+                in_spark_workers={key: sorted(users) for key, users in shipped.items()}, compiled=compiled,
                 seconds=round(time.time() - t0, 2))
 
 
@@ -454,6 +567,8 @@ def compute_graph_impact(memory, targets=(), diff=None, level="function", cutoff
             res["tests"].append(dict(test=test, reason="uses it through Spark", depth=None, confidence=1.0))
             have.add(test)
     res["in_spark_workers"] = {key: sorted(users) for key, users in shipped.items()}
+    res["compiled"] = compiled_files(memory, keys)
+    res["untested"] = [key for key in res["untested"] if key.split(":", 1)[0] not in res["compiled"]]
     for test_file in sorted(test_files):  # an edited test file: run its tests
         res["tests"] += [dict(test=test, reason="test file changed", depth=None, confidence=1.0)
                          for test in sorted(memory["tests_map"]) if test.startswith(test_file) and test not in have]
@@ -499,6 +614,7 @@ def show_graph_impact(memory, res):
         print("\nNo test covers")
         for key in res["untested"]:
             print(f"  {key}")
+    print_compiled(res["compiled"])
     if res["files_changed_since_graph"]:
         print(f"\n{len(res['files_changed_since_graph'])} package files changed since the graph was built; "
               "run 'repomap graph update'.")
@@ -560,6 +676,7 @@ def impact(a):
         print("\nNo test in memory runs these, so the memory can't say what depends on them:")
         for k in unknown:
             print(f"  {k}")
+    print_compiled(res["compiled"])
     if stale:
         print(f"\n{len(stale)} library files changed since recording; run `repomap refresh` to update.")
     if tests:
@@ -621,9 +738,9 @@ def refresh(a):
             args = by_file
         keyword = ["-k", m["keyword"]] if m.get("keyword") else []  # in whole test files, only the tests recorded
         if args:
-            raw = trace(m, args + keyword, Path(td) / "map.json")
+            raw = trace(m, args + keyword, Path(td) / "map.json", progress="Refreshing")
         if raw["exit"] == 4 and args != by_file:  # a recorded test no longer exists (its parameters changed, say)
-            args, raw = by_file, trace(m, by_file + keyword, Path(td) / "map2.json")
+            args, raw = by_file, trace(m, by_file + keyword, Path(td) / "map2.json", progress="Refreshing")
     check_ran(raw)
     # re-traced tests are replaced whole; everyone else keeps their lines, moved to where they are now in each
     # changed file (a line the edit replaced is dropped: no kept test ran a changed function, so it can only be
@@ -920,6 +1037,7 @@ def ui_data(m):
                 tests=[[t, m["tests_map"][t]["outcome"]] for t in tests],
                 fns=[[k, s_, e, sorted(t)] for k, s_, e, t in fns], vals=vals, edges=edges, stale=stale,
                 test_code=[i for i, (k, *_) in enumerate(fns) if is_test_code(k)], hide_tests=hiding_tests(m),
+                compiled=compiled_files(m),
                 graph=ui_graph(fidx))
 
 
@@ -974,24 +1092,51 @@ def ui_replay(test=None):
 
 def flow_functions():
     """Every function in the code graph that some recorded test calls, for editors: where it is in the repo
-    (path, first and last line) and the tests whose call order includes it, fewest calls first."""
+    (path, first and last line), the tests whose call order includes it, fewest calls first, and ran_by, how many
+    tests ran any of its lines. ran_by is the count to show: call order keeps only each test's first calls (500 by
+    default), so a function that runs late in long tests is in fewer call orders than tests that run it. Nested
+    functions ('outer.<locals>.inner') are listed too; lambdas and comprehensions are not."""
     from . import graph
     if not graph.DB.exists():
         return None
-    prefix = load()["prefix"]
+    m = load()
+    prefix = m["prefix"]
     db = graph.connect()
     steps = dict(db.execute("SELECT test, steps FROM test_runs WHERE steps > 0"))
     callers = {}
     for test, function in db.execute("SELECT DISTINCT test, function FROM test_calls"):
         if test in steps:
             callers.setdefault(function, set()).add(test)
-    out = []
+    listed = []
     for key, file, start, end in db.execute("SELECT key, file, start, \"end\" FROM dots WHERE kind = 'function' "
-                                            "AND key NOT LIKE '%<locals>%' ORDER BY file, start"):
+                                            "ORDER BY file, start"):
+        if key.rsplit(".", 1)[-1].startswith("<"):  # <lambda>, <genexpr>, <listcomp>: not a 'def' to put a lens on
+            continue
         tests = sorted(callers.get(key, ()), key=lambda t: (steps[t], t))
         if tests:
-            out.append(dict(key=key, path=prefix + file, start=start, end=end, tests=tests))
-    return out
+            listed.append(dict(key=key, path=prefix + file, start=start, end=end, tests=tests))
+    ran_by = tests_running_lines(m, listed)
+    for entry in listed:
+        entry["ran_by"] = max(len(ran_by[entry["key"]]), len(entry["tests"]))
+    return listed
+
+
+def tests_running_lines(m, entries):
+    """{key: tests that ran any line from start to end} for the given functions, one pass over each file's lines."""
+    by_file = lines_index(m)
+    found = defaultdict(set)
+    per_file = defaultdict(list)
+    for entry in entries:
+        per_file[entry["path"][len(m["prefix"]):]].append(entry)
+    for rel, in_file in per_file.items():
+        keys_at_line = defaultdict(list)
+        for entry in in_file:
+            for line in range(entry["start"], entry["end"] + 1):
+                keys_at_line[line].append(entry["key"])
+        for test, line in by_file.get(rel, ()):
+            for key in keys_at_line.get(line, ()):
+                found[key].add(test)
+    return found
 
 
 def raise_cap(test, steps):
