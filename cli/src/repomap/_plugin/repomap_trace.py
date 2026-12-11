@@ -39,7 +39,7 @@ Output JSON:
 With REPOMAP_WORKER_DIR, Python processes the tests start (Spark's workers, subprocesses) are traced too
 (repomap_worker, started by sitecustomize.py): their lines, functions and edges count for the test that was running.
 """
-import collections.abc, contextlib, dataclasses, fnmatch, json, os, reprlib, sys, sysconfig
+import collections.abc, contextlib, dataclasses, fnmatch, json, os, reprlib, sys, sysconfig, time
 from collections import defaultdict
 
 import pytest
@@ -61,6 +61,9 @@ REPR_LEN = int(os.environ.get("REPOMAP_REPR", "300"))
 TRUSTED = [p for p in os.environ.get("REPOMAP_TRUST_REPR", "").split(",") if p]
 # where processes the tests start (Spark workers, subprocesses) leave what they ran (see repomap_worker); '' = off
 WORKER_DIR = os.environ.get("REPOMAP_WORKER_DIR", "")
+# 'done total' goes here about once a second for the CLI; taken out of the environment so that a pytest the tests
+# start in a subprocess doesn't write over it
+PROGRESS_FILE = os.environ.pop("REPOMAP_PROGRESS", "")
 CO_OPTIMIZED = 0x1  # set on a function's code, not on a module's or a class body's
 STDLIB_MODULES = set(sys.stdlib_module_names) | {"builtins"}
 STDLIB_DIR = sysconfig.get_paths()["stdlib"] + os.sep
@@ -610,5 +613,40 @@ def pytest_runtest_logreport(report):
         REC.rows = None
 
 
+class Progress:
+    """Counts finished tests and writes 'done total' to PROGRESS_FILE, at most about once a second, so 'repomap
+    record' can say how far a long recording has got."""
+
+    def __init__(self, path):
+        self.path, self.done, self.total, self.written_at = path, 0, 0, 0.0
+
+    def write(self, force=False):
+        if not self.path or not (force or time.monotonic() - self.written_at >= 1):
+            return
+        self.written_at = time.monotonic()
+        with open(self.path + ".tmp", "w") as fh:
+            fh.write(f"{self.done} {self.total}")
+        os.replace(self.path + ".tmp", self.path)  # the CLI never reads half a line
+
+    def test_finished(self):
+        self.done += 1
+        self.write()
+
+
+PROGRESS = Progress(PROGRESS_FILE)
+
+
+@pytest.hookimpl(trylast=True)  # after -k and other plugins have deselected tests
+def pytest_collection_modifyitems(session, config, items):
+    PROGRESS.total = len(items)
+    PROGRESS.write(force=True)
+
+
+@pytest.hookimpl(trylast=True)
+def pytest_runtest_logfinish(nodeid, location):
+    PROGRESS.test_finished()
+
+
 def pytest_unconfigure(config):
+    PROGRESS.write(force=True)
     REC.dump()
