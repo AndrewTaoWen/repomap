@@ -2,6 +2,7 @@
    (--bg, --panel, --fg, --muted, --line, --accent, --accent-soft, --add, --un, --setup, --setup-soft, --cur, --cur-soft,
    --fn, --var, --empty, --mono, --sans), which each host defines. */
 #flow { display: grid; gap: 10px; }
+#flow[hidden] { display: none; }
 .flbox { overflow: auto; border: 1px solid var(--line); border-radius: 2px; background: var(--bg); max-height: 70vh; }
 .flbox svg { display: block; }
 .fln rect { fill: var(--panel); stroke: var(--line); stroke-width: 1.4; }
