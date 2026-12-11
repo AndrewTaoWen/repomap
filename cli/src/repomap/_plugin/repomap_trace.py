@@ -7,7 +7,8 @@ Uses sys.monitoring (Python 3.12+). For each test it records the package lines e
 the lines run by class-, module- and session-scoped fixtures it uses (setup_class too): those run once,
 inside whichever test needs them first, but every test that uses them depends on them. The same goes for package
 code a test file runs when it is imported (an app built at the top of the file): it counts for every test in the
-file. Each line
+file. And what another plugin's 'pytest_runtest_setup' hook runs (SQLAlchemy sets up each test class there) counts
+for every test in the class. Each line
 event is disabled after its first hit and re-armed at the next test, so the cost is one callback per
 distinct line per test. For every package function it keeps a bounded summary of argument and return
 values: types seen and whether empty / zero / negative / None / bool values ever appeared, and for
@@ -459,6 +460,42 @@ def pytest_configure(config):
     REC.start()
 
 
+def setup_scope(item):
+    """The node id of the test's class, or of its file when it has none."""
+    parent = item.getparent(pytest.Class) or item.getparent(pytest.Module)
+    return parent.nodeid if parent is not None else item.nodeid
+
+
+def credit_setup_hooks(item):
+    """Make other plugins' 'pytest_runtest_setup' hooks keep the lines they run for the test's class.
+
+    SQLAlchemy's pytest plugin sets up each test class (tables, mapped classes) from its own 'pytest_runtest_setup'
+    hook, not from a fixture, when the first test of the class starts. That ran inside the first test only, so a bug
+    in it picked one test of eight. What such a hook runs now counts for every test in the class (or in the file, for
+    tests outside a class). pytest's own hooks are left alone: they run the fixtures, which are credited already."""
+    for hook_impl in item.config.pluginmanager.hook.pytest_runtest_setup.get_hookimpls():
+        function = hook_impl.function
+        if getattr(function, "repomap_wrapped", False) or getattr(hook_impl, "hookwrapper", False) \
+                or getattr(hook_impl, "wrapper", False) or hook_impl.plugin is sys.modules[__name__] \
+                or getattr(function, "__module__", "").startswith("_pytest."):
+            continue
+        item_position = hook_impl.argnames.index("item") if "item" in hook_impl.argnames else None
+
+        def wrapped(*args, original=function, item_position=item_position):
+            if REC.lines is None or item_position is None:
+                return original(*args)
+            outer, REC.lines = REC.lines, set()
+            mon.restart_events()  # lines the test already hit must fire again to be credited to the hook
+            try:
+                return original(*args)
+            finally:
+                REC.shared[("<setup hook>", setup_scope(args[item_position]))] |= REC.lines
+                REC.lines = outer | REC.lines
+
+        wrapped.repomap_wrapped = True
+        hook_impl.function = wrapped
+
+
 @pytest.hookimpl(hookwrapper=True)
 def pytest_make_collect_report(collector):
     """Importing a test file can run package code: FastAPI's tests build their app and its routes at the top of the
@@ -480,8 +517,9 @@ def pytest_make_collect_report(collector):
 def pytest_runtest_setup(item):
     REC.begin_test(item.nodeid)
     REC.set_current(item.nodeid)
+    credit_setup_hooks(item)  # each time: plugins in a folder's conftest.py are loaded while tests are collected
     info = getattr(item, "_fixtureinfo", None)
-    keys = []
+    keys = [("<setup hook>", setup_scope(item))]
     module = item.getparent(pytest.Module)
     if module is not None:
         keys.append(("<import>", module.nodeid))
