@@ -264,6 +264,46 @@ def package_files(m):
     return sorted(str(p) for p in Path(m["package"]).rglob("*.py"))
 
 
+COMPILED_SUFFIXES = (".so", ".pyd")
+
+
+def compiled_twin(path):
+    """The compiled extension built from this .py file, if one sits next to it ('_row_cy.cpython-313-x86_64-linux-gnu.so'
+    beside '_row_cy.py', as Cython builds SQLAlchemy). Python imports the compiled copy, so the tests never run this
+    file's lines, and an edit to it changes nothing until the extension is rebuilt."""
+    path = Path(path)
+    if path.suffix != ".py" or not path.parent.is_dir():
+        return None
+    for other in sorted(path.parent.iterdir()):
+        if other.suffix in COMPILED_SUFFIXES and other.name.split(".")[0] == path.stem:
+            return other.name
+    return None
+
+
+def compiled_files(m, keys=None):
+    """{file as recorded ('pkg/x.py'): its compiled twin} for the package files that have one; with keys, only the
+    files those function keys are in."""
+    wanted = None if keys is None else {key.split(":", 1)[0] for key in keys}
+    found = {}
+    for path in package_files(m):
+        rel = path[len(m.get("prefix", "")):]
+        if wanted is not None and rel not in wanted:
+            continue
+        twin = compiled_twin(path)
+        if twin:
+            found[rel] = twin
+    return found
+
+
+def print_compiled(compiled):
+    """The note impact and record print about compiled files."""
+    if compiled:
+        print("\nCompiled: the tests run the compiled copy of these files, not the .py, so their functions show no "
+              "tests here.\nAn edit to one changes nothing until you rebuild it.")
+        for rel, twin in sorted(compiled.items()):
+            print(f"  {rel}  (runs as {twin})")
+
+
 # ---------- record ----------
 
 def guess_package():
@@ -325,6 +365,7 @@ def record(a):
     elif not getattr(a, "quiet", False):
         print(f"Recorded {res['tests']} tests, {res['functions']} functions, {res['edges']} call edges "
               f"in {res['seconds']:.0f}s -> {MEM}")
+        print_compiled(compiled_files(m))
     return res
 
 
@@ -478,12 +519,14 @@ def compute_impact(m, targets=(), diff=None, use_diff=True, depth=2, hide_tests=
     for tf in test_files:
         tests |= {t for t in m["tests_map"] if t.startswith(tf)} or {tf}
     layers = callers_of(m, {k for k in keys if not k.endswith(">")}, depth, hide_tests)
-    unknown = sorted(k for k in keys if not per_key.get(k) and not k.endswith(">"))
+    compiled = compiled_files(m, keys)
+    unknown = sorted(k for k in keys if not per_key.get(k) and not k.endswith(">")
+                     and k.split(":", 1)[0] not in compiled)  # compiled code is run, just not seen
     stale = sorted(f for f, h in m["hashes"].items() if file_hash(f) != h)
     return dict(source=source, changed=sorted(keys), changed_tests={k: len(v) for k, v in per_key.items()},
                 test_files=sorted(test_files), callers=[sorted(l) for l in layers], tests=sorted(tests),
                 untested=unknown, unmatched=unmatched, files_changed_since_record=stale,
-                in_spark_workers={key: sorted(users) for key, users in shipped.items()},
+                in_spark_workers={key: sorted(users) for key, users in shipped.items()}, compiled=compiled,
                 seconds=round(time.time() - t0, 2))
 
 
@@ -524,6 +567,8 @@ def compute_graph_impact(memory, targets=(), diff=None, level="function", cutoff
             res["tests"].append(dict(test=test, reason="uses it through Spark", depth=None, confidence=1.0))
             have.add(test)
     res["in_spark_workers"] = {key: sorted(users) for key, users in shipped.items()}
+    res["compiled"] = compiled_files(memory, keys)
+    res["untested"] = [key for key in res["untested"] if key.split(":", 1)[0] not in res["compiled"]]
     for test_file in sorted(test_files):  # an edited test file: run its tests
         res["tests"] += [dict(test=test, reason="test file changed", depth=None, confidence=1.0)
                          for test in sorted(memory["tests_map"]) if test.startswith(test_file) and test not in have]
@@ -569,6 +614,7 @@ def show_graph_impact(memory, res):
         print("\nNo test covers")
         for key in res["untested"]:
             print(f"  {key}")
+    print_compiled(res["compiled"])
     if res["files_changed_since_graph"]:
         print(f"\n{len(res['files_changed_since_graph'])} package files changed since the graph was built; "
               "run 'repomap graph update'.")
@@ -630,6 +676,7 @@ def impact(a):
         print("\nNo test in memory runs these, so the memory can't say what depends on them:")
         for k in unknown:
             print(f"  {k}")
+    print_compiled(res["compiled"])
     if stale:
         print(f"\n{len(stale)} library files changed since recording; run `repomap refresh` to update.")
     if tests:
@@ -990,6 +1037,7 @@ def ui_data(m):
                 tests=[[t, m["tests_map"][t]["outcome"]] for t in tests],
                 fns=[[k, s_, e, sorted(t)] for k, s_, e, t in fns], vals=vals, edges=edges, stale=stale,
                 test_code=[i for i, (k, *_) in enumerate(fns) if is_test_code(k)], hide_tests=hiding_tests(m),
+                compiled=compiled_files(m),
                 graph=ui_graph(fidx))
 
 

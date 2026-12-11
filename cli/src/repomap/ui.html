@@ -285,6 +285,9 @@ let savedView = null, savedGview = null;
 try { savedView = localStorage.getItem("repomap.view2"); savedGview = localStorage.getItem("repomap.gview2"); } catch {}
 const PROBES = {str: ["empty"], bytes: ["empty"], list: ["empty"], tuple: ["empty"], dict: ["empty"], int: ["zero", "negative"], float: ["zero", "negative"]};
 
+// the compiled extension the tests run instead of this function's .py file (Cython), or undefined
+const compiledTwin = k => (D.compiled || {})[file(k)];
+const compiledNote = twin => `<p class="note compiled">Tests run the compiled copy, <code>${esc(twin)}</code>, not this file, so its functions show no tests. An edit here changes nothing until you rebuild it.</p>`;
 const modName = k => file(k).replace(/(\/__init__)?\.py$/, "").replaceAll("/", ".");
 
 async function boot() {
@@ -364,7 +367,7 @@ function drawMap() {
       fs.sort((a, b) => a.s - b.s);
       const cols = Math.min(fs.length, Math.max(6, Math.ceil(Math.sqrt(fs.length * 2.2))));
       const n = new Set(fs.flatMap(f => f.t)).size;
-      html += `<div class="mod" data-file="${esc(fl)}"><h4>${esc(fl.slice(fl.lastIndexOf("/") + 1))}<span>${n} tests</span></h4><div class="cells" style="--cols:${cols}">`;
+      html += `<div class="mod" data-file="${esc(fl)}"><h4>${esc(fl.slice(fl.lastIndexOf("/") + 1))}<span>${(D.compiled || {})[fl] ? `<b title="Tests run ${esc(D.compiled[fl])} instead">compiled</b> · ` : ""}${n} tests</span></h4><div class="cells" style="--cols:${cols}">`;
       for (const f of fs) {
         const op = f.t.length ? (0.25 + 0.75 * Math.log1p(f.t.length) / Math.log1p(max)).toFixed(2) : 0;
         html += `<button class="cell${f.t.length ? "" : " none"}" data-i="${f.i}" style="${f.t.length ? `opacity:${op}` : ""}" aria-label="${esc(qual(f.k))}"></button>`;
@@ -417,7 +420,7 @@ function compute() {
   const tests = new Set();
   for (const i of targets) for (const t of F[i].t) tests.add(t);
   for (const tf of S.testFiles) D.tests.forEach(([t], j) => { if (t.startsWith(tf)) tests.add(j); });
-  const untested = targets.filter(i => !F[i].mod && !F[i].t.length);
+  const untested = targets.filter(i => !F[i].mod && !F[i].t.length && !compiledTwin(F[i].k));
   return {targets, layers, tests: [...tests], untested, conf};
 }
 
@@ -497,6 +500,8 @@ function renderImpact(r, on) {
     h += `<div class="sec"><h5>Tests that run it <span>${r.tests.length} of ${D.tests.length}</span></h5><ul class="plain">${[...sel].sort().map(t => `<li><span>${esc(t)}</span><span class="st ${broke.has(t) ? "broke" : "passed"}">${broke.has(t) ? "broke" : "passed"}</span></li>`).join("")}</ul>
     <p class="verdict">${S.ex.broke.length === 0 ? "We made this edit and ran the whole suite: nothing broke." : `We made this edit and ran the whole suite: ${S.ex.broke.length} test${S.ex.broke.length > 1 ? "s" : ""} broke, ${missed.length ? `and ${missed.length} of them ${missed.length > 1 ? "were" : "was"} <b>not</b> selected: ${missed.map(esc).join(", ")}` : `all of ${S.ex.broke.length > 1 ? "them" : "it"} selected above`}.`}${r.tests.length > S.ex.broke.length ? ` The ones marked passed run the changed code but don't depend on the detail that changed.` : ""}</p>`;
   } else h += `<div class="sec"><h5>Tests that run it <span>${r.tests.length}</span></h5><ul class="plain">${files.slice(0, 12).map(([f, n]) => `<li><span>${esc(f)}</span><span>${n}</span></li>`).join("")}</ul>${files.length > 12 ? `<p class="note">+${files.length - 12} more files</p>` : ""}`;
+  const twins = [...new Set(r.targets.map(i => compiledTwin(F[i].k)).filter(Boolean))];
+  if (twins.length) h += twins.map(compiledNote).join("");
   if (r.untested.length) h += `<p class="warn">No test runs ${r.untested.map(i => `<code>${esc(short(F[i].k))}</code>`).join(", ")}, so nothing in the memory can say what depends on ${r.untested.length > 1 ? "them" : "it"} at run time.</p>`;
   if (r.tests.length) {
     const ids = [...new Set(r.tests.map(t => D.tests[t][0].split("[")[0]))].sort();
@@ -533,6 +538,7 @@ function renderFn() {
   <div class="note mono">${esc(D.package.replace(/[^/]+$/, ""))}${esc(file(f.k))}${f.s ? `:${f.s}–${f.e}` : ""}</div>
   <div class="row" style="margin:10px 0 4px"><button id="toggle" class="${ins ? "" : "primary"}">${ins ? "Remove from change" : "What if I change this?"}</button>
   <span class="note">${f.t.length} tests run it${v ? ` · ${v.calls.toLocaleString()} calls traced` : ""}</span></div>`;
+  if (compiledTwin(f.k)) h += compiledNote(compiledTwin(f.k));
   h += `<div class="sec"><h5><span>Called by</span><span>Calls</span></h5><div class="nb"><div class="col l">${col(callers, "l")}</div><div class="me">${esc(short(f.k).split(".").slice(-2).join("."))}</div><div class="col r">${col(callees, "r")}</div></div></div>`;
   if (v) {
     const rows = Object.entries(v.args || {}).map(([a, s]) => `<tr><td>${esc(a)}</td><td>${summ(s)}</td></tr>`);
@@ -540,7 +546,7 @@ function renderFn() {
     const rz = Object.entries(v.raises || {});
     if (rz.length) rows.push(`<tr><td>raises</td><td>${rz.map(([e, n]) => `${esc(e)}×${n}`).join(", ")}</td></tr>`);
     h += `<div class="sec"><h5>Values the tests passed in <span>first 30 calls per test</span></h5><table class="vals">${rows.join("")}</table></div>`;
-  } else if (!f.mod) {
+  } else if (!f.mod && !compiledTwin(f.k)) {
     h += `<div class="sec"><p class="note">No test ran this function, so there are no recorded values.</p></div>`;
   }
   if (f.t.length) {
