@@ -108,6 +108,17 @@ def test_page_draws_the_overview_without_errors(server):
     assert report["cells"] == 24 and report["landmarks"] >= 1
 
 
+def test_each_view_shows_only_its_own_area(server):
+    """Picking a view shows that view and hides the others. The Flow area used to stay on screen above every
+    other view, because its stylesheet's 'display: grid' beat the 'hidden' attribute."""
+    report = page_check(server, "shown")
+    assert report["map"] == ["pkgs"]
+    assert report["flow"] == ["flow"]
+    for graph_view in ("overview", "neighborhood", "replay"):
+        assert report[graph_view] == ["rg"], graph_view
+    assert report["change"] == ["graph"]
+
+
 def test_coupling_groups_have_their_own_layout(shop):
     """Every function also has a place in the coupling layout, inside the box of its group, and the boxes cover
     every group."""
