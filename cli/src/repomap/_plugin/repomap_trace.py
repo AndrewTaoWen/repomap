@@ -5,7 +5,10 @@ Load with:  REPOMAP_ROOT=src/werkzeug REPOMAP_OUT=map.json python -m pytest -p r
 
 Uses sys.monitoring (Python 3.12+). For each test it records the package lines executed, including
 the lines run by class-, module- and session-scoped fixtures it uses (setup_class too): those run once,
-inside whichever test needs them first, but every test that uses them depends on them. Each line
+inside whichever test needs them first, but every test that uses them depends on them. The same goes for package
+code a test file runs when it is imported (an app built at the top of the file): it counts for every test in the
+file. And what another plugin's 'pytest_runtest_setup' hook runs (SQLAlchemy sets up each test class there) counts
+for every test in the class. Each line
 event is disabled after its first hit and re-armed at the next test, so the cost is one callback per
 distinct line per test. For every package function it keeps a bounded summary of argument and return
 values: types seen and whether empty / zero / negative / None / bool values ever appeared, and for
@@ -36,7 +39,7 @@ Output JSON:
 With REPOMAP_WORKER_DIR, Python processes the tests start (Spark's workers, subprocesses) are traced too
 (repomap_worker, started by sitecustomize.py): their lines, functions and edges count for the test that was running.
 """
-import collections.abc, contextlib, dataclasses, fnmatch, json, os, reprlib, sys, sysconfig
+import collections.abc, contextlib, contextvars, dataclasses, fnmatch, json, os, reprlib, sys, sysconfig, time
 from collections import defaultdict
 
 import pytest
@@ -52,12 +55,26 @@ SAMPLES = int(os.environ.get("REPOMAP_SAMPLES", "30"))  # calls per function per
 STEPS = int(os.environ.get("REPOMAP_STEPS", "500"))  # call-order rows kept per test; 0 = don't record call order
 STEPS_FOR = json.loads(os.environ.get("REPOMAP_STEPS_FOR") or "{}")  # nodeid -> its own cap ('flow run --steps')
 CALL_ORDER = bool(STEPS or any(STEPS_FOR.values()))
+# The package function running in this context: (key, its call-order row or None, its depth or None). asyncio tasks,
+# asyncio.to_thread and anyio's to_thread (Starlette's run_in_threadpool) copy the context when they hand work off,
+# so a function that starts in a task or a worker thread can still tell which package function handed it over.
+RUNNING = contextvars.ContextVar("repomap_running", default=None)
+CALLER_SEARCH_DEPTH = 40  # frames looked through past library code for the package function or test that called
+NOT_SAVED = object()
+
+
+def is_test_code(code):
+    return os.sep + "tests" + os.sep in code.co_filename
 VALUES = os.environ.get("REPOMAP_VALUES", "1") != "0"  # store a short repr of each call's arguments and result
 REPR_LEN = int(os.environ.get("REPOMAP_REPR", "300"))
 # classes whose own __repr__ may run, as fnmatch patterns on 'module.Qual' (record --trust-repr), comma-separated
 TRUSTED = [p for p in os.environ.get("REPOMAP_TRUST_REPR", "").split(",") if p]
 # where processes the tests start (Spark workers, subprocesses) leave what they ran (see repomap_worker); '' = off
 WORKER_DIR = os.environ.get("REPOMAP_WORKER_DIR", "")
+# 'done total' goes here about once a second for the CLI; taken out of the environment so that a pytest the tests
+# start in a subprocess doesn't write over it
+PROGRESS_FILE = os.environ.pop("REPOMAP_PROGRESS", "")
+CO_OPTIMIZED = 0x1  # set on a function's code, not on a module's or a class body's
 STDLIB_MODULES = set(sys.stdlib_module_names) | {"builtins"}
 STDLIB_DIR = sysconfig.get_paths()["stdlib"] + os.sep
 
@@ -203,7 +220,8 @@ def add_summary(into, more):
 
 class Recorder:
     def __init__(self):
-        self.tests = {}
+        self.tests = {}  # nodeid -> {"outcome", "lines"}: a set while the test runs, then a sorted tuple
+        self.line_keys = {}  # (file, line) -> its "rel/file.py:line" key, made once
         self.funcs = {}
         self.lines = None
         self.calls = defaultdict(int)
@@ -211,13 +229,18 @@ class Recorder:
         self.edges = set()
         self.shared = defaultdict(set)  # (fixture name, baseid) -> lines its setup ran
         self.uses = {}  # nodeid -> shared fixtures the test depends on
-        self.calls_out = {}  # nodeid -> {"steps", "truncated", "rows"}
+        # each test's call order goes to this file as the test ends, one JSON line per test, so the rows don't pile
+        # up in memory; dump copies them into the output (a later line for the same test replaces an earlier one)
+        self.calls_file = None
         self.rows = None  # call-order rows of the running test, or None outside tests
         self.steps = 0
         self.cap = STEPS  # the running test's cap on rows
-        self.stack = []  # [code, seq] of package frames currently running, innermost last
-        self.suspended = {}  # id(generator frame) -> seq, so a resumed generator continues its own row
+        self.stack = []  # [code, seq, depth] of package frames currently running, innermost last
+        self.suspended = {}  # id(generator frame) -> its stack entry, so a resumed generator continues its own row
         self.phase_seq = {"call": None, "teardown": None}  # row where the test body and teardown begin
+        self.running_before = {}  # id(frame) -> RUNNING's value before that package frame started or resumed
+        self.running_at_yield = {}  # id(frame) -> RUNNING's value for a paused generator or coroutine
+        self.importing = False  # while pytest imports a test file: only lines inside functions are kept
 
     def is_mine(self, code):
         # keyed by file too: code objects compare by their contents, not their file, so an empty __init__.py in
@@ -242,8 +265,16 @@ class Recorder:
     def on_line(self, code, line):
         if not self.is_mine(code):
             return mon.DISABLE
-        if self.lines is not None:
-            self.lines.add(f"{os.path.relpath(code.co_filename, BASE)}:{line}")
+        # a test file's import also runs the package's own module and class bodies (imports, 'def' lines); every
+        # test file that imports the package would get those, so only lines inside functions count for the import
+        if self.lines is not None and not (self.importing and not code.co_flags & CO_OPTIMIZED):
+            # one string per line of code, shared by every test that runs it: a fresh string per test made the
+            # recording grow by about 0.8 MB per SQLAlchemy test, which ran out of memory on its 29,000 tests
+            where = (code.co_filename, line)
+            key = self.line_keys.get(where)
+            if key is None:
+                key = self.line_keys[where] = f"{os.path.relpath(code.co_filename, BASE)}:{line}"
+            self.lines.add(key)
         return mon.DISABLE
 
     def on_start(self, code, offset):
@@ -252,21 +283,20 @@ class Recorder:
         f = self.func(code)
         f["calls"] += 1
         self.calls[code] += 1
-        if EDGES:
-            back = sys._getframe(1).f_back
-            if back is not None:
-                cc = back.f_code
-                caller = self.key(cc) if self.is_mine(cc) else (
-                    "<test>" if os.sep + "tests" + os.sep in cc.co_filename else None)
-                if caller:
-                    self.edges.add((caller, self.key(code)))
         frame = sys._getframe(1)
+        caller, handed_by = self.caller_of(frame)
+        if EDGES and caller:
+            self.edges.add((caller, self.key(code)))
         names = code.co_varnames[:code.co_argcount + code.co_kwonlyargcount
                                   + bool(code.co_flags & 4) + bool(code.co_flags & 8)]
         # a generator expression is a new generator each time it is reached, so one in a loop would fill the recording;
         # it gets no row, and the calls it makes hang off the function that is running it
-        if self.rows is not None and code.co_name != "<genexpr>":
-            self.push(code, frame, names)
+        if code.co_name != "<genexpr>":
+            seq = depth = None
+            if self.rows is not None:
+                seq, depth = self.push(code, frame, names, handed_by)
+            self.running_before[id(frame)] = RUNNING.get()
+            RUNNING.set((self.key(code), seq, depth))
         if self.calls[code] > SAMPLES:
             return
         for n in names:
@@ -274,29 +304,77 @@ class Recorder:
                 continue
             note(f["args"].setdefault(n, summary()), frame.f_locals.get(n))
 
+    def caller_of(self, frame):
+        """Who called the package function running in 'frame': (caller key or None, hand-off or None).
+
+        The caller is the nearest package function or test below it on this thread's stack, looking past library
+        code (a decorator, a framework's dispatch). If there is none, or only a test further down (asyncio.run under
+        a test, say), and the function was handed over through a task or a worker thread, the package function that
+        handed it over is the caller, and the hand-off (its RUNNING value) is returned so the call-order row hangs
+        off that function's row."""
+        back = frame.f_back
+        # a module or class body is run by an import or a class statement, not called: only its own caller counts
+        search = CALLER_SEARCH_DEPTH if frame.f_code.co_flags & CO_OPTIMIZED else 1
+        test_below = False
+        for _ in range(search):
+            if back is None:
+                break
+            code = back.f_code
+            if self.is_mine(code):
+                return self.key(code), None
+            if is_test_code(code):
+                if back is frame.f_back:
+                    return "<test>", None
+                test_below = True
+                break
+            if code.co_filename.startswith("<frozen importlib"):
+                break  # imported, not called, by what is further down
+            back = back.f_back
+        if search == 1:
+            return None, None
+        handed_by = RUNNING.get()
+        if handed_by is not None:
+            return handed_by[0], handed_by
+        return ("<test>" if test_below else None), None
+
+    def restore_running(self, frame):
+        """A package frame returned, raised or paused: RUNNING goes back to what it was before that frame ran."""
+        before = self.running_before.pop(id(frame), NOT_SAVED)
+        if before is not NOT_SAVED:
+            RUNNING.set(before)
+
     # ---- call order ----
 
-    def push(self, code, frame, names):
-        """Enter a package function: add its call-order row (while under the cap) and put it on the stack."""
+    def push(self, code, frame, names, handed_by=None):
+        """Enter a package function: add its call-order row (while under the cap) and put it on the stack. A function
+        handed over from another thread or task hangs off the row of the function that handed it over. Returns
+        (row number or None, depth)."""
         seq = None
+        if handed_by is not None:
+            parent, depth = handed_by[1], (handed_by[2] or 0) + 1
+        else:  # one deeper than the innermost running package function (in a task it started, not the stack's length)
+            parent, depth = None, (self.stack[-1][2] + 1) if self.stack else 1
         if self.steps < self.cap:
             seq = len(self.rows)
-            parent = next((row_seq for _, row_seq in reversed(self.stack) if row_seq is not None), None)
+            if handed_by is None:
+                parent = next((entry[1] for entry in reversed(self.stack) if entry[1] is not None), None)
             args = None
             if VALUES:
                 args = {}
                 for name in names:
                     value = frame.f_locals.get(name)
                     args[name] = {"type": type_name(value), "repr": None} if name in ("self", "cls") else short(value)
-            self.rows.append([seq, len(self.stack) + 1, parent, self.key(code), args, None, None])
+            self.rows.append([seq, depth, parent, self.key(code), args, None, None])
         self.steps += 1
-        self.stack.append([code, seq])
+        self.stack.append([code, seq, depth])
+        return seq, depth
 
-    def pop(self, code, value=None, exc=None, keep=False):
+    def pop(self, code, value=None, exc=None, keep=False, entry=False):
         """Leave the innermost frame running code. Frames above it that never reported an exit are dropped."""
         for depth in range(len(self.stack) - 1, -1, -1):
             if self.stack[depth][0] is code:
-                seq = self.stack[depth][1]
+                popped = self.stack[depth]
+                seq = popped[1]
                 del self.stack[depth:]
                 if seq is not None:
                     row = self.rows[seq]
@@ -304,33 +382,46 @@ class Recorder:
                         row[6] = type(exc).__name__
                     elif VALUES and not keep:
                         row[5] = short(value)
-                return seq
+                return popped if entry else seq
         return None
 
     def on_yield(self, code, offset, value):
         if not self.is_mine(code):
             return mon.DISABLE
+        frame = sys._getframe(1)
+        if id(frame) in self.running_before:  # paused: whatever resumes next is not running inside it
+            self.running_at_yield[id(frame)] = RUNNING.get()
+            self.restore_running(frame)
         if self.rows is not None:
-            seq = self.pop(code, keep=True)
-            if seq is not None:
-                self.suspended[id(sys._getframe(1))] = seq
+            entry = self.pop(code, keep=True, entry=True)
+            if entry is not None:
+                self.suspended[id(frame)] = entry
 
     def on_resume(self, code, offset):
         if not self.is_mine(code):
             return mon.DISABLE
+        frame = sys._getframe(1)
+        running = self.running_at_yield.pop(id(frame), None)
+        if running is not None:
+            self.running_before[id(frame)] = RUNNING.get()
+            RUNNING.set(running)
         if self.rows is None:
             return
-        seq = self.suspended.pop(id(sys._getframe(1)), None)
-        if seq is not None:
-            self.stack.append([code, seq])
+        entry = self.suspended.pop(id(frame), None)
+        if entry is not None:
+            self.stack.append(entry)
 
     def on_unwind(self, code, offset, exc):
-        if self.rows is not None and self.is_mine(code):
-            self.pop(code, exc=exc)
+        if self.is_mine(code):
+            self.restore_running(sys._getframe(1))
+            self.running_at_yield.pop(id(sys._getframe(1)), None)
+            if self.rows is not None:
+                self.pop(code, exc=exc)
 
     def on_return(self, code, offset, value):
         if not self.is_mine(code):
             return mon.DISABLE
+        self.restore_running(sys._getframe(1))
         if self.rows is not None:
             self.pop(code, value)
         if self.calls[code] <= SAMPLES:
@@ -346,12 +437,11 @@ class Recorder:
         mon.register_callback(TOOL, E.PY_START, self.on_start)
         mon.register_callback(TOOL, E.PY_RETURN, self.on_return)
         mon.register_callback(TOOL, E.RAISE, self.on_raise)
-        events = E.LINE | E.PY_START | E.PY_RETURN | E.RAISE
-        if CALL_ORDER:
-            mon.register_callback(TOOL, E.PY_UNWIND, self.on_unwind)
-            mon.register_callback(TOOL, E.PY_YIELD, self.on_yield)
-            mon.register_callback(TOOL, E.PY_RESUME, self.on_resume)
-            events |= E.PY_UNWIND | E.PY_YIELD | E.PY_RESUME
+        # unwind, yield and resume keep RUNNING right even without call order
+        mon.register_callback(TOOL, E.PY_UNWIND, self.on_unwind)
+        mon.register_callback(TOOL, E.PY_YIELD, self.on_yield)
+        mon.register_callback(TOOL, E.PY_RESUME, self.on_resume)
+        events = E.LINE | E.PY_START | E.PY_RETURN | E.RAISE | E.PY_UNWIND | E.PY_YIELD | E.PY_RESUME
         mon.set_events(TOOL, events)
 
     def begin_test(self, nodeid=None):
@@ -363,11 +453,13 @@ class Recorder:
         else:
             self.rows = None
         self.phase_seq = {"call": None, "teardown": None}
+        self.running_before, self.running_at_yield = {}, {}
+        RUNNING.set(None)
         mon.restart_events()
 
     def end_test(self, nodeid, outcome):
         t = self.tests.setdefault(nodeid, {"outcome": "pass", "lines": set()})
-        t["lines"] |= self.lines or set()
+        t["lines"] = set(t["lines"]) | (self.lines or set())
         for key in self.uses.get(nodeid, ()):
             t["lines"] |= self.shared.get(key, set())
         if outcome != "pass" and t["outcome"] == "pass":  # setup/teardown failures count too
@@ -375,8 +467,18 @@ class Recorder:
         self.lines = None
         if self.rows is not None:
             # the same list keeps growing if teardown still runs after a failed call phase
-            self.calls_out[nodeid] = {"steps": self.steps, "truncated": self.steps > self.cap, "rows": self.rows,
-                                      "call_seq": self.phase_seq["call"], "teardown_seq": self.phase_seq["teardown"]}
+            run = {"steps": self.steps, "truncated": self.steps > self.cap, "rows": self.rows,
+                   "call_seq": self.phase_seq["call"], "teardown_seq": self.phase_seq["teardown"]}
+            if self.calls_file is None:
+                self.calls_file = open(OUT + ".calls.jsonl", "w", encoding="utf-8")
+            # the test's name, a tab, then its run: JSON escapes tabs, so the first tab always ends the name
+            self.calls_file.write(json.dumps(nodeid) + "\t" + json.dumps(run, default=dict) + "\n")
+
+    def finish_test(self, nodeid):
+        """Keep a finished test's lines as a sorted tuple of the shared keys: a third of the memory of a set."""
+        t = self.tests.get(nodeid)
+        if t is not None:
+            t["lines"] = tuple(sorted(t["lines"]))
 
     @contextlib.contextmanager
     def paused(self):
@@ -414,7 +516,7 @@ class Recorder:
                 continue
             test = self.tests.get(seen.get("test"))
             if test is not None:
-                test["lines"] |= set(seen.get("lines", ()))
+                test["lines"] = tuple(sorted(set(test["lines"]) | set(seen.get("lines", ()))))
             self.edges |= {tuple(edge) for edge in seen.get("edges", ())}
             for key, info in seen.get("functions", {}).items():
                 mine = self.funcs.get(key)
@@ -432,11 +534,34 @@ class Recorder:
         mon.set_events(TOOL, 0)
         mon.free_tool_id(TOOL)
         self.add_workers()
-        out = {"root": os.path.relpath(ROOT, BASE),
-               "tests": {k: {"outcome": v["outcome"], "lines": sorted(v["lines"])} for k, v in self.tests.items()},
-               "functions": self.funcs, "edges": sorted(self.edges), "calls": self.calls_out}
+        # written piece by piece, so no second copy of every test's lines and calls is built in memory
         with open(OUT, "w") as fh:
-            json.dump(out, fh, default=dict)
+            fh.write('{"root": ' + json.dumps(os.path.relpath(ROOT, BASE)) + ', "tests": {')
+            for number, (nodeid, test) in enumerate(self.tests.items()):
+                fh.write((", " if number else "") + json.dumps(nodeid) + ": " +
+                         json.dumps({"outcome": test["outcome"], "lines": sorted(test["lines"])}))
+            fh.write('}, "functions": ' + json.dumps(self.funcs, default=dict) +
+                     ', "edges": ' + json.dumps(sorted(self.edges)) + ', "calls": {')
+            self.copy_calls(fh)
+            fh.write("}}")
+
+    def copy_calls(self, fh):
+        """Copy each test's last call-order line from the side file into the output's "calls" object."""
+        if self.calls_file is None:
+            return
+        self.calls_file.close()
+        path = self.calls_file.name
+        last = {}  # the test's name as JSON -> where its last line starts
+        with open(path, "rb") as side:
+            offset = 0
+            for raw in side:
+                last[raw.split(b"\t", 1)[0]] = offset
+                offset += len(raw)
+            for number, offset in enumerate(last.values()):
+                side.seek(offset)
+                name, run = side.readline().rstrip(b"\n").split(b"\t", 1)
+                fh.write((", " if number else "") + name.decode() + ": " + run.decode())
+        os.remove(path)
 
 
 REC = Recorder()
@@ -453,12 +578,69 @@ def pytest_configure(config):
     REC.start()
 
 
+def setup_scope(item):
+    """The node id of the test's class, or of its file when it has none."""
+    parent = item.getparent(pytest.Class) or item.getparent(pytest.Module)
+    return parent.nodeid if parent is not None else item.nodeid
+
+
+def credit_setup_hooks(item):
+    """Make other plugins' 'pytest_runtest_setup' hooks keep the lines they run for the test's class.
+
+    SQLAlchemy's pytest plugin sets up each test class (tables, mapped classes) from its own 'pytest_runtest_setup'
+    hook, not from a fixture, when the first test of the class starts. That ran inside the first test only, so a bug
+    in it picked one test of eight. What such a hook runs now counts for every test in the class (or in the file, for
+    tests outside a class). pytest's own hooks are left alone: they run the fixtures, which are credited already."""
+    for hook_impl in item.config.pluginmanager.hook.pytest_runtest_setup.get_hookimpls():
+        function = hook_impl.function
+        if getattr(function, "repomap_wrapped", False) or getattr(hook_impl, "hookwrapper", False) \
+                or getattr(hook_impl, "wrapper", False) or hook_impl.plugin is sys.modules[__name__] \
+                or getattr(function, "__module__", "").startswith("_pytest."):
+            continue
+        item_position = hook_impl.argnames.index("item") if "item" in hook_impl.argnames else None
+
+        def wrapped(*args, original=function, item_position=item_position):
+            if REC.lines is None or item_position is None:
+                return original(*args)
+            outer, REC.lines = REC.lines, set()
+            mon.restart_events()  # lines the test already hit must fire again to be credited to the hook
+            try:
+                return original(*args)
+            finally:
+                REC.shared[("<setup hook>", setup_scope(args[item_position]))] |= REC.lines
+                REC.lines = outer | REC.lines
+
+        wrapped.repomap_wrapped = True
+        hook_impl.function = wrapped
+
+
+@pytest.hookimpl(hookwrapper=True)
+def pytest_make_collect_report(collector):
+    """Importing a test file can run package code: FastAPI's tests build their app and its routes at the top of the
+    file. That runs once, before any test, but every test in the file depends on it, so it counts for each of them
+    the way a module-scoped fixture does."""
+    if not isinstance(collector, pytest.Module) or REC.lines is not None:
+        yield
+        return
+    REC.lines, REC.importing = set(), True
+    mon.restart_events()  # lines an earlier test file's import already hit must fire again for this one
+    try:
+        yield
+    finally:
+        REC.shared[("<import>", collector.nodeid)] |= REC.lines
+        REC.lines, REC.importing = None, False
+
+
 @pytest.hookimpl(tryfirst=True)
 def pytest_runtest_setup(item):
     REC.begin_test(item.nodeid)
     REC.set_current(item.nodeid)
+    credit_setup_hooks(item)  # each time: plugins in a folder's conftest.py are loaded while tests are collected
     info = getattr(item, "_fixtureinfo", None)
-    keys = []
+    keys = [("<setup hook>", setup_scope(item))]
+    module = item.getparent(pytest.Module)
+    if module is not None:
+        keys.append(("<import>", module.nodeid))
     for name in getattr(item, "fixturenames", ()):
         defs = info.name2fixturedefs.get(name) if info else None
         if defs and defs[-1].scope != "function":
@@ -498,10 +680,46 @@ def pytest_runtest_logreport(report):
         if report.when == "teardown":
             REC.rows = None
             REC.set_current("")
+            REC.finish_test(report.nodeid)
     elif report.when == "setup" and report.skipped:
         REC.end_test(report.nodeid, "skip")
         REC.rows = None
 
 
+class Progress:
+    """Counts finished tests and writes 'done total' to PROGRESS_FILE, at most about once a second, so 'repomap
+    record' can say how far a long recording has got."""
+
+    def __init__(self, path):
+        self.path, self.done, self.total, self.written_at = path, 0, 0, 0.0
+
+    def write(self, force=False):
+        if not self.path or not (force or time.monotonic() - self.written_at >= 1):
+            return
+        self.written_at = time.monotonic()
+        with open(self.path + ".tmp", "w") as fh:
+            fh.write(f"{self.done} {self.total}")
+        os.replace(self.path + ".tmp", self.path)  # the CLI never reads half a line
+
+    def test_finished(self):
+        self.done += 1
+        self.write()
+
+
+PROGRESS = Progress(PROGRESS_FILE)
+
+
+@pytest.hookimpl(trylast=True)  # after -k and other plugins have deselected tests
+def pytest_collection_modifyitems(session, config, items):
+    PROGRESS.total = len(items)
+    PROGRESS.write(force=True)
+
+
+@pytest.hookimpl(trylast=True)
+def pytest_runtest_logfinish(nodeid, location):
+    PROGRESS.test_finished()
+
+
 def pytest_unconfigure(config):
+    PROGRESS.write(force=True)
     REC.dump()

@@ -129,7 +129,9 @@ def selection(m):
     return [*test_paths(m), *(["-k", m["keyword"]] if m.get("keyword") else [])]
 
 
-def trace(m, test_args, out, plugin=None, extra_env=None):
+def trace(m, test_args, out, plugin=None, extra_env=None, progress=None):
+    """Run the tests under the tracer and return what it wrote to out. With progress (a label such as 'Recording'),
+    show how many tests have finished while it runs."""
     opts = m.get("trace_opts", {})
     env = {**os.environ, "PYTHONPATH": os.pathsep.join([str(Path(m["package"]).parent), str(PLUGIN),
                                                         os.environ.get("PYTHONPATH", "")]),
@@ -142,10 +144,78 @@ def trace(m, test_args, out, plugin=None, extra_env=None):
            **(extra_env or {})}
     cmd = [m["python"], "-m", "pytest", "-q", "-p", "no:cacheprovider", "-p", "no:randomly", "-o", "addopts=",
            "-p", "repomap_trace", *(["-p", plugin] if plugin else []), *test_args]
-    p = subprocess.run(cmd, env=env, capture_output=True, text=True)
+    returncode, stdout, stderr = run_showing_progress(cmd, env, Path(out).parent / "progress", label=progress)
     if not Path(out).exists():
-        sys.exit(f"Tracing failed:\n{p.stdout[-2000:]}\n{p.stderr[-2000:]}")
-    return {**json.loads(Path(out).read_text()), "exit": p.returncode, "output": p.stdout + p.stderr}
+        sys.exit(f"Tracing failed:\n{stdout[-2000:]}\n{stderr[-2000:]}")
+    return {**json.loads(Path(out).read_text()), "exit": returncode, "output": stdout + stderr}
+
+
+PROGRESS_EVERY_SECONDS = 30  # how often a progress line is printed when stderr is not a terminal
+
+
+def duration(seconds):
+    """'45s', '4m 10s' or '1h 05m': short enough for a progress line."""
+    seconds = int(seconds)
+    if seconds < 60:
+        return f"{seconds}s"
+    if seconds < 3600:
+        return f"{seconds // 60}m {seconds % 60:02d}s"
+    return f"{seconds // 3600}h {seconds % 3600 // 60:02d}m"
+
+
+def progress_line(label, done, total, elapsed):
+    """'Recording: 1,234 of 3,709 tests (33%), 4m 10s so far, about 8m 20s left'."""
+    line = f"{label}: {done:,} of {total:,} tests"
+    if total:
+        line += f" ({100 * done // total}%)"
+    line += f", {duration(elapsed)} so far"
+    if 0 < done < total:
+        line += f", about {duration(elapsed / done * (total - done))} left"
+    return line
+
+
+def run_showing_progress(cmd, env, progress_path, label=None):
+    """Run pytest and return (exit code, stdout, stderr). With a label, the traced run writes 'done total' to
+    progress_path and a progress line goes to stderr: rewritten in place on a terminal, every
+    PROGRESS_EVERY_SECONDS otherwise (a log file or CI), with a last line when the run ends."""
+    if not label:
+        p = subprocess.run(cmd, env=env, capture_output=True, text=True)
+        return p.returncode, p.stdout, p.stderr
+    progress_path = Path(progress_path)
+    progress_path.unlink(missing_ok=True)
+    on_terminal = sys.stderr.isatty()
+    started, shown_at, shown = time.monotonic(), time.monotonic(), ""
+
+    def current_line():
+        try:
+            done, total = map(int, progress_path.read_text().split())
+        except (OSError, ValueError):
+            return None  # not collected yet
+        return progress_line(label, done, total, time.monotonic() - started)
+
+    with tempfile.TemporaryFile("w+") as out_file, tempfile.TemporaryFile("w+") as err_file:
+        process = subprocess.Popen(cmd, env={**env, "REPOMAP_PROGRESS": str(progress_path)},
+                                   stdout=out_file, stderr=err_file, text=True)
+        while process.poll() is None:
+            time.sleep(0.5)
+            line = current_line()
+            if line and on_terminal:
+                sys.stderr.write("\r" + line.ljust(len(shown)))
+                shown = line
+            elif line and time.monotonic() - shown_at >= PROGRESS_EVERY_SECONDS:
+                sys.stderr.write(line + "\n")
+                shown_at = time.monotonic()
+            sys.stderr.flush()
+        line = current_line()
+        if on_terminal and shown:
+            sys.stderr.write("\r" + " " * len(shown) + "\r")
+        elif line and not on_terminal:
+            sys.stderr.write(line + "\n")  # where the log ends up: how many ran and how long it took
+        sys.stderr.flush()
+        progress_path.unlink(missing_ok=True)
+        out_file.seek(0)
+        err_file.seek(0)
+        return process.returncode, out_file.read(), err_file.read()
 
 
 def check_source(m):
@@ -280,7 +350,7 @@ def record(a):
     with tempfile.TemporaryDirectory() as td:
         if getattr(a, "keyword", None):
             m["keyword"] = a.keyword
-        raw = trace(m, selection(m), Path(td) / "map.json")
+        raw = trace(m, selection(m), Path(td) / "map.json", progress="Recording")
     if getattr(a, "keep", False):  # replacing a recording that works: only by one that ran
         check_ran(raw)
     m.update(prefix=package_prefix(m["package"]), tests_map=raw["tests"], functions=raw["functions"],
@@ -668,9 +738,9 @@ def refresh(a):
             args = by_file
         keyword = ["-k", m["keyword"]] if m.get("keyword") else []  # in whole test files, only the tests recorded
         if args:
-            raw = trace(m, args + keyword, Path(td) / "map.json")
+            raw = trace(m, args + keyword, Path(td) / "map.json", progress="Refreshing")
         if raw["exit"] == 4 and args != by_file:  # a recorded test no longer exists (its parameters changed, say)
-            args, raw = by_file, trace(m, by_file + keyword, Path(td) / "map2.json")
+            args, raw = by_file, trace(m, by_file + keyword, Path(td) / "map2.json", progress="Refreshing")
     check_ran(raw)
     # re-traced tests are replaced whole; everyone else keeps their lines, moved to where they are now in each
     # changed file (a line the edit replaced is dropped: no kept test ran a changed function, so it can only be
