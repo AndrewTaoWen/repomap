@@ -64,7 +64,7 @@ NOT_SAVED = object()
 
 
 def is_test_code(code):
-    return os.sep + "tests" + os.sep in code.co_filename
+    return is_test_file(code.co_filename)
 VALUES = os.environ.get("REPOMAP_VALUES", "1") != "0"  # store a short repr of each call's arguments and result
 REPR_LEN = int(os.environ.get("REPOMAP_REPR", "300"))
 # classes whose own __repr__ may run, as fnmatch patterns on 'module.Qual' (record --trust-repr), comma-separated
@@ -77,6 +77,27 @@ PROGRESS_FILE = os.environ.pop("REPOMAP_PROGRESS", "")
 CO_OPTIMIZED = 0x1  # set on a function's code, not on a module's or a class body's
 STDLIB_MODULES = set(sys.stdlib_module_names) | {"builtins"}
 STDLIB_DIR = sysconfig.get_paths()["stdlib"] + os.sep
+
+
+# test code, as 'repomap' counts it everywhere (graph.is_test_code): a file in a tests/, test/ or testing/ folder, or
+# named test_*.py, *_test.py or conftest.py, inside the repo but not in a virtualenv. SQLAlchemy keeps its tests in
+# test/, so checking for '/tests/' alone gave its recording no arrows from tests.
+TEST_DIRS = {"tests", "test", "testing"}
+REPO_DIR = os.getcwd() + os.sep
+_test_files = {}
+
+
+def is_test_file(filename):
+    found = _test_files.get(filename)
+    if found is None:
+        found = False
+        if filename.startswith(REPO_DIR) and "site-packages" not in filename:
+            parts = filename[len(REPO_DIR):].split(os.sep)
+            name = parts[-1]
+            found = bool(TEST_DIRS & set(parts[:-1])) or name.startswith("test_") or name.endswith("_test.py") \
+                or name == "conftest.py"
+        _test_files[filename] = found
+    return found
 
 
 def type_name(value):

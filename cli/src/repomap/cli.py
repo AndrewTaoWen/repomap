@@ -143,7 +143,7 @@ def trace(m, test_args, out, plugin=None, extra_env=None, progress=None):
            "REPOMAP_STEPS_FOR": json.dumps(opts.get("steps_for") or {}),
            **(extra_env or {})}
     cmd = [m["python"], "-m", "pytest", "-q", "-p", "no:cacheprovider", "-p", "no:randomly", "-o", "addopts=",
-           "-p", "repomap_trace", *(["-p", plugin] if plugin else []), *test_args]
+           "-p", "repomap_trace", *(["-p", plugin] if plugin else []), *m.get("pytest_args", []), *test_args]
     returncode, stdout, stderr = run_showing_progress(cmd, env, Path(out).parent / "progress", label=progress)
     if not Path(out).exists():
         sys.exit(f"Tracing failed:\n{stdout[-2000:]}\n{stderr[-2000:]}")
@@ -335,7 +335,34 @@ def save_calls(calls):
     CALLS.write_text(json.dumps(calls, separators=(",", ":")))
 
 
+def check_can_record(package, python):
+    """Stop early, with a plain message, if the package folder is missing or the interpreter is older than 3.12
+    (the tracer uses sys.monitoring)."""
+    if not Path(package).is_dir():
+        sys.exit(f"No package folder at {package}. Pass --package with the folder that holds the code "
+                 "(for example src/mypkg).")
+    found = subprocess.run([python, "-c", "import sys; print('%d.%d' % sys.version_info[:2])"],
+                           capture_output=True, text=True)
+    version = found.stdout.strip()
+    if found.returncode != 0 or not version:
+        sys.exit(f"Could not run {python}: {(found.stderr or '').strip()[-300:]}")
+    major, minor = map(int, version.split("."))
+    if (major, minor) < (3, 12):
+        sys.exit(f"repomap records with sys.monitoring, which needs Python 3.12 or newer; {python} is {version}. "
+                 "Point --python at a 3.12+ interpreter that has the project's test dependencies.")
+
+
+def build_graph(m):
+    """Build .repomap/graph.db from the new recording, so flow, the editor and 'impact --graph' work right away."""
+    from . import graph
+    db = graph.build(m["package"], m, load_calls())
+    with db:
+        graph.set_meta(db, commit=m.get("commit") or "", built=str(time.time()))
+    return graph.summary(db)
+
+
 def record(a):
+    check_can_record(a.package.rstrip("/"), a.python)
     paths = [a.tests] if isinstance(a.tests, str) else list(a.tests)
     m = dict(package=a.package.rstrip("/"), tests=paths[0] if len(paths) == 1 else paths, python=a.python,
              commit=worktree_snapshot(),
@@ -346,6 +373,8 @@ def record(a):
         m["trace_opts"]["steps_for"] = a.steps_for
     if getattr(a, "hide_tests", False):
         m["hide_tests"] = True
+    if getattr(a, "pytest_args", None):  # kept, so refresh and graph update run the tests the same way
+        m["pytest_args"] = shlex.split(a.pytest_args) if isinstance(a.pytest_args, str) else list(a.pytest_args)
     t0 = time.time()
     with tempfile.TemporaryDirectory() as td:
         if getattr(a, "keyword", None):
@@ -360,11 +389,13 @@ def record(a):
     save_calls(raw.get("calls", {}))
     res = dict(tests=len(raw["tests"]), functions=len(raw["functions"]), edges=len(raw["edges"]),
                seconds=round(time.time() - t0, 1), memory=str(MEM), commit=m["commit"])
+    if not getattr(a, "quiet", False) and not getattr(a, "no_graph", False):  # 'graph update' builds it itself
+        res["graph"] = build_graph(m)
     if getattr(a, "json", False):
         print(json.dumps(res, indent=1))
     elif not getattr(a, "quiet", False):
         print(f"Recorded {res['tests']} tests, {res['functions']} functions, {res['edges']} call edges "
-              f"in {res['seconds']:.0f}s -> {MEM}")
+              f"in {res['seconds']:.0f}s -> {MEM}" + (" and .repomap/graph.db" if "graph" in res else ""))
         print_compiled(compiled_files(m))
     return res
 
@@ -848,7 +879,8 @@ def graph_update(args):
                                   steps=opts.get("steps", 500), no_values=not opts.get("values", True),
                                   repr_len=opts.get("repr_len", 300), trust_repr=opts.get("trust_repr", []),
                                   hide_tests=memory.get("hide_tests", False), steps_for=opts.get("steps_for"),
-                                  no_subprocesses=not opts.get("subprocesses", True)))
+                                  no_subprocesses=not opts.get("subprocesses", True),
+                                  pytest_args=memory.get("pytest_args")))
         did = "full re-trace (" + "; ".join(plan["reasons"]) + ")"
     elif stale:
         refreshed = refresh(argparse.Namespace(diff=None, by_file=False, quiet=True))
@@ -1364,6 +1396,10 @@ def main():
                         "in stored values; others outside the standard library are stored as '<Type object at 0x...>'")
     r.add_argument("--hide-tests", action="store_true", help="leave test code inside the package (tests/ folders, "
                    "test_*.py) out of callers in impact and the page, by default")
+    r.add_argument("--pytest-args", metavar="ARGS", help="extra options for pytest, as one quoted string "
+                   "(for example --pytest-args='--nomemory -p no:xdist'); kept for refresh and graph update")
+    r.add_argument("--no-graph", action="store_true", help="don't build .repomap/graph.db after recording "
+                   "(flow, the editor and 'impact --graph' need it; 'repomap graph update' builds it later)")
     r.add_argument("--json", action="store_true")
     i = sub.add_parser("impact")
     i.add_argument("targets", nargs="*")

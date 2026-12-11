@@ -65,7 +65,8 @@ def clear_pyc(path):
 
 def failing(m, junit):
     p = subprocess.run([m["python"], "-m", "pytest", "-q", "-x" if False else "-q", "-p", "no:cacheprovider",
-                        "-p", "no:randomly", "-o", "addopts=", f"--junitxml={junit}", m["tests"]],
+                        "-p", "no:randomly", "-o", "addopts=", f"--junitxml={junit}", *m.get("pytest_args", []),
+                        *([m["tests"]] if isinstance(m["tests"], str) else m["tests"])],  # one test path or several
                        capture_output=True, text=True, env={**__import__("os").environ,
                        "PYTHONPATH": str(Path(m["package"]).parent),
                        "PYTHONDONTWRITEBYTECODE": "1"}, timeout=900)

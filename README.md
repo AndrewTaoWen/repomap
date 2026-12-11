@@ -92,8 +92,8 @@ tests/              repo-level tests for repomap's tracer and snapshot
 # install, record a project's tests once, then look
 pip install "./cli[mcp]"            # or run python cli/repomap.py without installing
 cd path/to/your/project
-repomap record --package src/mypkg
-repomap graph update                # builds the code graph the Flow and Graph views use
+repomap record --package src/mypkg  # also builds the code graph the Flow and Graph views use
+                                    # needs Python 3.12+; pytest options: --pytest-args="--nomemory"
 repomap serve                       # the browser page at http://localhost:8765
 repomap impact                      # your uncommitted changes, on the command line
 
