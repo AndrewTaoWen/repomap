@@ -7,7 +7,16 @@ type Value = { type: string; repr: string | null } | null | undefined;
 
 /** The lens over a function: how many recorded tests run it. */
 export function testsLensTitle(f: RecordedFunction): string {
-  return `${f.tests.length} test${f.tests.length === 1 ? "" : "s"} run this`;
+  const count = Math.max(f.ran_by ?? 0, f.tests.length);
+  return `${count} test${count === 1 ? "" : "s"} run this`;
+}
+
+/** The lens's tooltip: which tests the pick list offers, when that is fewer than the tests that run it. */
+export function testsLensTooltip(f: RecordedFunction): string {
+  const count = Math.max(f.ran_by ?? 0, f.tests.length);
+  if (count === f.tests.length) return "Pick a test to follow through this function";
+  return `Pick a test to follow through this function. ${f.tests.length} of the ${count} kept this call in their call order; ` +
+    "the others call it after the calls they keep (see 'repomap flow run TEST --steps N').";
 }
 
 /** The function a recorded row belongs to: nested code (genexprs, lambdas) counts as the function holding it. */
