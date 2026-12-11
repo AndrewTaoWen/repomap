@@ -1,6 +1,6 @@
 import * as assert from "assert";
 import type { RecordedFunction, RecordedRun } from "../src/cli";
-import { firstCall, hoverMarkdown, showValue, testsLensTitle, unitOf } from "../src/values";
+import { firstCall, hoverMarkdown, showValue, testsLensTitle, testsLensTooltip, unitOf } from "../src/values";
 
 const CREATE_TASK: RecordedFunction = {
   key: "taskboard/views.py:create_task", path: "src/taskboard/views.py", start: 11, end: 17,
@@ -24,6 +24,13 @@ describe("testsLensTitle", () => {
   it("counts the tests that run a function", () => {
     assert.strictEqual(testsLensTitle(CREATE_TASK), "2 tests run this");
     assert.strictEqual(testsLensTitle({ ...CREATE_TASK, tests: ["t"] }), "1 test run this");
+  });
+
+  it("counts every test that ran its lines, not only those that kept the call in their call order", () => {
+    const late = { ...CREATE_TASK, ran_by: 1642 };
+    assert.strictEqual(testsLensTitle(late), "1642 tests run this");
+    assert.match(testsLensTooltip(late), /2 of the 1642 kept this call in their call order/);
+    assert.strictEqual(testsLensTooltip(CREATE_TASK), "Pick a test to follow through this function");
   });
 });
 
