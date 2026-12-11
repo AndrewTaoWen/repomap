@@ -39,7 +39,7 @@ Output JSON:
 With REPOMAP_WORKER_DIR, Python processes the tests start (Spark's workers, subprocesses) are traced too
 (repomap_worker, started by sitecustomize.py): their lines, functions and edges count for the test that was running.
 """
-import collections.abc, contextlib, dataclasses, fnmatch, json, os, reprlib, sys, sysconfig, time
+import collections.abc, contextlib, contextvars, dataclasses, fnmatch, json, os, reprlib, sys, sysconfig, time
 from collections import defaultdict
 
 import pytest
@@ -55,6 +55,16 @@ SAMPLES = int(os.environ.get("REPOMAP_SAMPLES", "30"))  # calls per function per
 STEPS = int(os.environ.get("REPOMAP_STEPS", "500"))  # call-order rows kept per test; 0 = don't record call order
 STEPS_FOR = json.loads(os.environ.get("REPOMAP_STEPS_FOR") or "{}")  # nodeid -> its own cap ('flow run --steps')
 CALL_ORDER = bool(STEPS or any(STEPS_FOR.values()))
+# The package function running in this context: (key, its call-order row or None, its depth or None). asyncio tasks,
+# asyncio.to_thread and anyio's to_thread (Starlette's run_in_threadpool) copy the context when they hand work off,
+# so a function that starts in a task or a worker thread can still tell which package function handed it over.
+RUNNING = contextvars.ContextVar("repomap_running", default=None)
+CALLER_SEARCH_DEPTH = 40  # frames looked through past library code for the package function or test that called
+NOT_SAVED = object()
+
+
+def is_test_code(code):
+    return os.sep + "tests" + os.sep in code.co_filename
 VALUES = os.environ.get("REPOMAP_VALUES", "1") != "0"  # store a short repr of each call's arguments and result
 REPR_LEN = int(os.environ.get("REPOMAP_REPR", "300"))
 # classes whose own __repr__ may run, as fnmatch patterns on 'module.Qual' (record --trust-repr), comma-separated
@@ -225,9 +235,11 @@ class Recorder:
         self.rows = None  # call-order rows of the running test, or None outside tests
         self.steps = 0
         self.cap = STEPS  # the running test's cap on rows
-        self.stack = []  # [code, seq] of package frames currently running, innermost last
-        self.suspended = {}  # id(generator frame) -> seq, so a resumed generator continues its own row
+        self.stack = []  # [code, seq, depth] of package frames currently running, innermost last
+        self.suspended = {}  # id(generator frame) -> its stack entry, so a resumed generator continues its own row
         self.phase_seq = {"call": None, "teardown": None}  # row where the test body and teardown begin
+        self.running_before = {}  # id(frame) -> RUNNING's value before that package frame started or resumed
+        self.running_at_yield = {}  # id(frame) -> RUNNING's value for a paused generator or coroutine
         self.importing = False  # while pytest imports a test file: only lines inside functions are kept
 
     def is_mine(self, code):
@@ -271,21 +283,20 @@ class Recorder:
         f = self.func(code)
         f["calls"] += 1
         self.calls[code] += 1
-        if EDGES:
-            back = sys._getframe(1).f_back
-            if back is not None:
-                cc = back.f_code
-                caller = self.key(cc) if self.is_mine(cc) else (
-                    "<test>" if os.sep + "tests" + os.sep in cc.co_filename else None)
-                if caller:
-                    self.edges.add((caller, self.key(code)))
         frame = sys._getframe(1)
+        caller, handed_by = self.caller_of(frame)
+        if EDGES and caller:
+            self.edges.add((caller, self.key(code)))
         names = code.co_varnames[:code.co_argcount + code.co_kwonlyargcount
                                   + bool(code.co_flags & 4) + bool(code.co_flags & 8)]
         # a generator expression is a new generator each time it is reached, so one in a loop would fill the recording;
         # it gets no row, and the calls it makes hang off the function that is running it
-        if self.rows is not None and code.co_name != "<genexpr>":
-            self.push(code, frame, names)
+        if code.co_name != "<genexpr>":
+            seq = depth = None
+            if self.rows is not None:
+                seq, depth = self.push(code, frame, names, handed_by)
+            self.running_before[id(frame)] = RUNNING.get()
+            RUNNING.set((self.key(code), seq, depth))
         if self.calls[code] > SAMPLES:
             return
         for n in names:
@@ -293,29 +304,77 @@ class Recorder:
                 continue
             note(f["args"].setdefault(n, summary()), frame.f_locals.get(n))
 
+    def caller_of(self, frame):
+        """Who called the package function running in 'frame': (caller key or None, hand-off or None).
+
+        The caller is the nearest package function or test below it on this thread's stack, looking past library
+        code (a decorator, a framework's dispatch). If there is none, or only a test further down (asyncio.run under
+        a test, say), and the function was handed over through a task or a worker thread, the package function that
+        handed it over is the caller, and the hand-off (its RUNNING value) is returned so the call-order row hangs
+        off that function's row."""
+        back = frame.f_back
+        # a module or class body is run by an import or a class statement, not called: only its own caller counts
+        search = CALLER_SEARCH_DEPTH if frame.f_code.co_flags & CO_OPTIMIZED else 1
+        test_below = False
+        for _ in range(search):
+            if back is None:
+                break
+            code = back.f_code
+            if self.is_mine(code):
+                return self.key(code), None
+            if is_test_code(code):
+                if back is frame.f_back:
+                    return "<test>", None
+                test_below = True
+                break
+            if code.co_filename.startswith("<frozen importlib"):
+                break  # imported, not called, by what is further down
+            back = back.f_back
+        if search == 1:
+            return None, None
+        handed_by = RUNNING.get()
+        if handed_by is not None:
+            return handed_by[0], handed_by
+        return ("<test>" if test_below else None), None
+
+    def restore_running(self, frame):
+        """A package frame returned, raised or paused: RUNNING goes back to what it was before that frame ran."""
+        before = self.running_before.pop(id(frame), NOT_SAVED)
+        if before is not NOT_SAVED:
+            RUNNING.set(before)
+
     # ---- call order ----
 
-    def push(self, code, frame, names):
-        """Enter a package function: add its call-order row (while under the cap) and put it on the stack."""
+    def push(self, code, frame, names, handed_by=None):
+        """Enter a package function: add its call-order row (while under the cap) and put it on the stack. A function
+        handed over from another thread or task hangs off the row of the function that handed it over. Returns
+        (row number or None, depth)."""
         seq = None
+        if handed_by is not None:
+            parent, depth = handed_by[1], (handed_by[2] or 0) + 1
+        else:  # one deeper than the innermost running package function (in a task it started, not the stack's length)
+            parent, depth = None, (self.stack[-1][2] + 1) if self.stack else 1
         if self.steps < self.cap:
             seq = len(self.rows)
-            parent = next((row_seq for _, row_seq in reversed(self.stack) if row_seq is not None), None)
+            if handed_by is None:
+                parent = next((entry[1] for entry in reversed(self.stack) if entry[1] is not None), None)
             args = None
             if VALUES:
                 args = {}
                 for name in names:
                     value = frame.f_locals.get(name)
                     args[name] = {"type": type_name(value), "repr": None} if name in ("self", "cls") else short(value)
-            self.rows.append([seq, len(self.stack) + 1, parent, self.key(code), args, None, None])
+            self.rows.append([seq, depth, parent, self.key(code), args, None, None])
         self.steps += 1
-        self.stack.append([code, seq])
+        self.stack.append([code, seq, depth])
+        return seq, depth
 
-    def pop(self, code, value=None, exc=None, keep=False):
+    def pop(self, code, value=None, exc=None, keep=False, entry=False):
         """Leave the innermost frame running code. Frames above it that never reported an exit are dropped."""
         for depth in range(len(self.stack) - 1, -1, -1):
             if self.stack[depth][0] is code:
-                seq = self.stack[depth][1]
+                popped = self.stack[depth]
+                seq = popped[1]
                 del self.stack[depth:]
                 if seq is not None:
                     row = self.rows[seq]
@@ -323,33 +382,46 @@ class Recorder:
                         row[6] = type(exc).__name__
                     elif VALUES and not keep:
                         row[5] = short(value)
-                return seq
+                return popped if entry else seq
         return None
 
     def on_yield(self, code, offset, value):
         if not self.is_mine(code):
             return mon.DISABLE
+        frame = sys._getframe(1)
+        if id(frame) in self.running_before:  # paused: whatever resumes next is not running inside it
+            self.running_at_yield[id(frame)] = RUNNING.get()
+            self.restore_running(frame)
         if self.rows is not None:
-            seq = self.pop(code, keep=True)
-            if seq is not None:
-                self.suspended[id(sys._getframe(1))] = seq
+            entry = self.pop(code, keep=True, entry=True)
+            if entry is not None:
+                self.suspended[id(frame)] = entry
 
     def on_resume(self, code, offset):
         if not self.is_mine(code):
             return mon.DISABLE
+        frame = sys._getframe(1)
+        running = self.running_at_yield.pop(id(frame), None)
+        if running is not None:
+            self.running_before[id(frame)] = RUNNING.get()
+            RUNNING.set(running)
         if self.rows is None:
             return
-        seq = self.suspended.pop(id(sys._getframe(1)), None)
-        if seq is not None:
-            self.stack.append([code, seq])
+        entry = self.suspended.pop(id(frame), None)
+        if entry is not None:
+            self.stack.append(entry)
 
     def on_unwind(self, code, offset, exc):
-        if self.rows is not None and self.is_mine(code):
-            self.pop(code, exc=exc)
+        if self.is_mine(code):
+            self.restore_running(sys._getframe(1))
+            self.running_at_yield.pop(id(sys._getframe(1)), None)
+            if self.rows is not None:
+                self.pop(code, exc=exc)
 
     def on_return(self, code, offset, value):
         if not self.is_mine(code):
             return mon.DISABLE
+        self.restore_running(sys._getframe(1))
         if self.rows is not None:
             self.pop(code, value)
         if self.calls[code] <= SAMPLES:
@@ -365,12 +437,11 @@ class Recorder:
         mon.register_callback(TOOL, E.PY_START, self.on_start)
         mon.register_callback(TOOL, E.PY_RETURN, self.on_return)
         mon.register_callback(TOOL, E.RAISE, self.on_raise)
-        events = E.LINE | E.PY_START | E.PY_RETURN | E.RAISE
-        if CALL_ORDER:
-            mon.register_callback(TOOL, E.PY_UNWIND, self.on_unwind)
-            mon.register_callback(TOOL, E.PY_YIELD, self.on_yield)
-            mon.register_callback(TOOL, E.PY_RESUME, self.on_resume)
-            events |= E.PY_UNWIND | E.PY_YIELD | E.PY_RESUME
+        # unwind, yield and resume keep RUNNING right even without call order
+        mon.register_callback(TOOL, E.PY_UNWIND, self.on_unwind)
+        mon.register_callback(TOOL, E.PY_YIELD, self.on_yield)
+        mon.register_callback(TOOL, E.PY_RESUME, self.on_resume)
+        events = E.LINE | E.PY_START | E.PY_RETURN | E.RAISE | E.PY_UNWIND | E.PY_YIELD | E.PY_RESUME
         mon.set_events(TOOL, events)
 
     def begin_test(self, nodeid=None):
@@ -382,6 +453,8 @@ class Recorder:
         else:
             self.rows = None
         self.phase_seq = {"call": None, "teardown": None}
+        self.running_before, self.running_at_yield = {}, {}
+        RUNNING.set(None)
         mon.restart_events()
 
     def end_test(self, nodeid, outcome):
