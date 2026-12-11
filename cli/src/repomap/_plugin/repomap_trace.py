@@ -207,7 +207,8 @@ def add_summary(into, more):
 
 class Recorder:
     def __init__(self):
-        self.tests = {}
+        self.tests = {}  # nodeid -> {"outcome", "lines"}: a set while the test runs, then a sorted tuple
+        self.line_keys = {}  # (file, line) -> its "rel/file.py:line" key, made once
         self.funcs = {}
         self.lines = None
         self.calls = defaultdict(int)
@@ -215,7 +216,9 @@ class Recorder:
         self.edges = set()
         self.shared = defaultdict(set)  # (fixture name, baseid) -> lines its setup ran
         self.uses = {}  # nodeid -> shared fixtures the test depends on
-        self.calls_out = {}  # nodeid -> {"steps", "truncated", "rows"}
+        # each test's call order goes to this file as the test ends, one JSON line per test, so the rows don't pile
+        # up in memory; dump copies them into the output (a later line for the same test replaces an earlier one)
+        self.calls_file = None
         self.rows = None  # call-order rows of the running test, or None outside tests
         self.steps = 0
         self.cap = STEPS  # the running test's cap on rows
@@ -250,7 +253,13 @@ class Recorder:
         # a test file's import also runs the package's own module and class bodies (imports, 'def' lines); every
         # test file that imports the package would get those, so only lines inside functions count for the import
         if self.lines is not None and not (self.importing and not code.co_flags & CO_OPTIMIZED):
-            self.lines.add(f"{os.path.relpath(code.co_filename, BASE)}:{line}")
+            # one string per line of code, shared by every test that runs it: a fresh string per test made the
+            # recording grow by about 0.8 MB per SQLAlchemy test, which ran out of memory on its 29,000 tests
+            where = (code.co_filename, line)
+            key = self.line_keys.get(where)
+            if key is None:
+                key = self.line_keys[where] = f"{os.path.relpath(code.co_filename, BASE)}:{line}"
+            self.lines.add(key)
         return mon.DISABLE
 
     def on_start(self, code, offset):
@@ -374,7 +383,7 @@ class Recorder:
 
     def end_test(self, nodeid, outcome):
         t = self.tests.setdefault(nodeid, {"outcome": "pass", "lines": set()})
-        t["lines"] |= self.lines or set()
+        t["lines"] = set(t["lines"]) | (self.lines or set())
         for key in self.uses.get(nodeid, ()):
             t["lines"] |= self.shared.get(key, set())
         if outcome != "pass" and t["outcome"] == "pass":  # setup/teardown failures count too
@@ -382,8 +391,18 @@ class Recorder:
         self.lines = None
         if self.rows is not None:
             # the same list keeps growing if teardown still runs after a failed call phase
-            self.calls_out[nodeid] = {"steps": self.steps, "truncated": self.steps > self.cap, "rows": self.rows,
-                                      "call_seq": self.phase_seq["call"], "teardown_seq": self.phase_seq["teardown"]}
+            run = {"steps": self.steps, "truncated": self.steps > self.cap, "rows": self.rows,
+                   "call_seq": self.phase_seq["call"], "teardown_seq": self.phase_seq["teardown"]}
+            if self.calls_file is None:
+                self.calls_file = open(OUT + ".calls.jsonl", "w", encoding="utf-8")
+            # the test's name, a tab, then its run: JSON escapes tabs, so the first tab always ends the name
+            self.calls_file.write(json.dumps(nodeid) + "\t" + json.dumps(run, default=dict) + "\n")
+
+    def finish_test(self, nodeid):
+        """Keep a finished test's lines as a sorted tuple of the shared keys: a third of the memory of a set."""
+        t = self.tests.get(nodeid)
+        if t is not None:
+            t["lines"] = tuple(sorted(t["lines"]))
 
     @contextlib.contextmanager
     def paused(self):
@@ -421,7 +440,7 @@ class Recorder:
                 continue
             test = self.tests.get(seen.get("test"))
             if test is not None:
-                test["lines"] |= set(seen.get("lines", ()))
+                test["lines"] = tuple(sorted(set(test["lines"]) | set(seen.get("lines", ()))))
             self.edges |= {tuple(edge) for edge in seen.get("edges", ())}
             for key, info in seen.get("functions", {}).items():
                 mine = self.funcs.get(key)
@@ -439,11 +458,34 @@ class Recorder:
         mon.set_events(TOOL, 0)
         mon.free_tool_id(TOOL)
         self.add_workers()
-        out = {"root": os.path.relpath(ROOT, BASE),
-               "tests": {k: {"outcome": v["outcome"], "lines": sorted(v["lines"])} for k, v in self.tests.items()},
-               "functions": self.funcs, "edges": sorted(self.edges), "calls": self.calls_out}
+        # written piece by piece, so no second copy of every test's lines and calls is built in memory
         with open(OUT, "w") as fh:
-            json.dump(out, fh, default=dict)
+            fh.write('{"root": ' + json.dumps(os.path.relpath(ROOT, BASE)) + ', "tests": {')
+            for number, (nodeid, test) in enumerate(self.tests.items()):
+                fh.write((", " if number else "") + json.dumps(nodeid) + ": " +
+                         json.dumps({"outcome": test["outcome"], "lines": sorted(test["lines"])}))
+            fh.write('}, "functions": ' + json.dumps(self.funcs, default=dict) +
+                     ', "edges": ' + json.dumps(sorted(self.edges)) + ', "calls": {')
+            self.copy_calls(fh)
+            fh.write("}}")
+
+    def copy_calls(self, fh):
+        """Copy each test's last call-order line from the side file into the output's "calls" object."""
+        if self.calls_file is None:
+            return
+        self.calls_file.close()
+        path = self.calls_file.name
+        last = {}  # the test's name as JSON -> where its last line starts
+        with open(path, "rb") as side:
+            offset = 0
+            for raw in side:
+                last[raw.split(b"\t", 1)[0]] = offset
+                offset += len(raw)
+            for number, offset in enumerate(last.values()):
+                side.seek(offset)
+                name, run = side.readline().rstrip(b"\n").split(b"\t", 1)
+                fh.write((", " if number else "") + name.decode() + ": " + run.decode())
+        os.remove(path)
 
 
 REC = Recorder()
@@ -562,6 +604,7 @@ def pytest_runtest_logreport(report):
         if report.when == "teardown":
             REC.rows = None
             REC.set_current("")
+            REC.finish_test(report.nodeid)
     elif report.when == "setup" and report.skipped:
         REC.end_test(report.nodeid, "skip")
         REC.rows = None
