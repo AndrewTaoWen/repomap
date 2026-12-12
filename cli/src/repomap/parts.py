@@ -13,6 +13,8 @@ A file with more than N tests is a part by itself. '--jobs J' runs J parts side 
 import gzip, json, os, shutil, subprocess, sys, time
 from pathlib import Path
 
+from . import lines
+
 PLAN = "plan.json"  # what the parts folder was made for, and the parts; a different recording starts over
 RUNNING = Path(".repomap/parts-running")  # where parts being traced write, before they are packed into the folder
 
@@ -197,10 +199,11 @@ def add_summary(into, more):
 def merge(folder, count):
     """Every saved part merged into one result, shaped like a single traced run's output."""
     tests, functions, edges, calls = {}, {}, set(), {}
+    table = lines.SetTable()
     for number in range(count):
         with gzip.open(saved_part(folder, number), "rb") as packed:
             part = json.load(packed)
-        tests.update(part["tests"])
+        tests.update(lines.compact_tests(part.pop("tests"), table))  # kept compact as it goes: see lines.py
         for key, info in part["functions"].items():
             if key in functions:
                 merge_function(functions[key], info)
@@ -208,7 +211,7 @@ def merge(folder, count):
                 functions[key] = info
         edges |= {tuple(edge) for edge in part["edges"]}
         calls.update(part.get("calls") or {})
-    return {"tests": tests, "functions": functions, "edges": sorted(list(edge) for edge in edges), "calls": calls,
+    return {"tests": tests, "line_sets": table.line_sets, "functions": functions, "edges": sorted(list(edge) for edge in edges), "calls": calls,
             "exit": 0, "output": ""}
 
 

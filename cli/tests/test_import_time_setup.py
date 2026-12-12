@@ -6,7 +6,7 @@ from textwrap import dedent
 
 import pytest
 
-from conftest import git, repomap
+from conftest import with_lines, git, repomap
 
 
 @pytest.fixture(scope="module")
@@ -68,7 +68,7 @@ def test_code_run_while_importing_a_test_file_counts_for_its_tests(built_at_impo
 
 def test_another_file_does_not_get_that_import_credit(built_at_import):
     """The test file that registers nothing at import time must not be picked for a change to 'register'."""
-    memory = json.loads((built_at_import / ".repomap" / "memory.json").read_text())
+    memory = with_lines(json.loads((built_at_import / ".repomap" / "memory.json").read_text()))
     lines = memory["tests_map"]["tests/test_built_in_test.py::test_nothing_registered_here"]["lines"]
     assert not any(line.startswith("routes/__init__.py:5") for line in lines), lines
 

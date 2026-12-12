@@ -17,6 +17,7 @@ The gaps view is the one meant for hardening agents: an argument that takes stri
 given an empty one, or numbers but never zero or a negative, is untested territory.
 """
 import json, sys
+from . import lines
 
 BASIC = {  # type seen -> flags worth having seen at least once
     "str": ("empty",), "bytes": ("empty",), "list": ("empty",), "tuple": ("empty",), "dict": ("empty",),
@@ -81,10 +82,13 @@ def run(m, cmd, arg="", public=False, limit=None, basic=False):
     if cmd == "callers":
         return [dict(caller=c, callee=e) for c, e in m.get("edges", []) if arg in e]
     if cmd == "tests":
-        tm = m.get("tests_map") or m.get("tests") or {}
         if m.get("prefix") and arg.startswith(m["prefix"]):  # accept src/pkg/x.py:12 as well as pkg/x.py:12
             arg = arg[len(m["prefix"]):]
-        return [t for t, v in tm.items() if arg in v["lines"]]
+        path, _, line = arg.rpartition(":")
+        if not line.isdigit():
+            return []
+        found = lines.LineIndex(lines.make_compact(m)).tests_running(path, [(int(line), int(line))])
+        return [test for test in m["tests_map"] if test in found]
     if cmd == "gaps":
         probes = BASIC if basic else rich_probes(F)
         rows = []

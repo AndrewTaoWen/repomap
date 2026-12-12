@@ -6,7 +6,7 @@ import json, os, shutil, subprocess, sys, textwrap
 
 import pytest
 
-from conftest import git, repomap
+from conftest import with_lines, git, repomap
 from test_spark_workers import FILES
 
 EXITS_AT_ONCE = '''
@@ -28,7 +28,7 @@ def make(tmp_path, *record_args, extra=None):
     git(d, "add", "-A")
     git(d, "commit", "-qm", "init")
     repomap(d, "record", "--package", "pkg", "--python", sys.executable, *record_args)
-    return d, json.loads((d / ".repomap" / "memory.json").read_text())
+    return d, with_lines(json.loads((d / ".repomap" / "memory.json").read_text()))
 
 
 def lines_in(memory, test, path="pkg/parsing.py"):

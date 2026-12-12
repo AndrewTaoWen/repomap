@@ -52,6 +52,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
+from . import lines
+
 HERE = Path(__file__).resolve().parent
 PLUGIN = HERE / "_plugin"  # only the pytest plugin goes on the traced interpreter's path
 MEM = Path(".repomap/memory.json")
@@ -114,11 +116,12 @@ def load():
     m = json.loads(MEM.read_text())
     if m.get("prefix") == "./":  # recorded before package_prefix: a top-level package
         m["prefix"] = ""
-    return m
+    return lines.make_compact(m)  # saved before line sets: a "lines" list per test
 
 
 def save(m):
     MEM.parent.mkdir(exist_ok=True)
+    lines.drop_unused_sets(m)
     MEM.write_text(json.dumps(m, separators=(",", ":")))
 
 
@@ -400,7 +403,11 @@ def record(a):
             raw = trace(m, selection(m), Path(td) / "map.json", progress="Recording")
     if getattr(a, "keep", False):  # replacing a recording that works: only by one that ran
         check_ran(raw)
-    m.update(prefix=package_prefix(m["package"]), tests_map=raw["tests"], functions=raw["functions"],
+    if "line_sets" not in raw:  # one traced run: its lines are 'file:LINE' strings (parts come already compact)
+        table = lines.SetTable()
+        raw["tests"], raw["line_sets"] = lines.compact_tests(raw["tests"], table), table.line_sets
+    m.update(prefix=package_prefix(m["package"]), tests_map=raw["tests"], line_sets=raw["line_sets"],
+             functions=raw["functions"],
              edges=raw["edges"], hashes={f: file_hash(f) for f in package_files(m)}, recorded=time.time())
     m.update(full_commit=m["commit"], full_recorded=m["recorded"])  # the graph's recompute rules count from here
     save(m)
@@ -503,13 +510,8 @@ def resolve(m, targets, unmatched=None):
 # ---------- impact ----------
 
 def lines_index(m):
-    """key -> tests that run it, built from per-test lines and the recorded function ranges."""
-    by_file = defaultdict(list)  # rel file -> [(test, line)]
-    for t, v in m["tests_map"].items():
-        for l in v["lines"]:
-            f, n = l.rsplit(":", 1)
-            by_file[f].append((t, int(n)))
-    return by_file
+    """Which tests ran which lines of each file (see lines.LineIndex)."""
+    return lines.LineIndex(m)
 
 
 def tests_for(m, keys, by_file):
@@ -520,10 +522,9 @@ def tests_for(m, keys, by_file):
         path = m["prefix"] + rel
         fs = cache.setdefault(rel, functions(old_source(m, path)))
         if q in ("<module level>", "<new file>"):
-            out[k] = {t for t, _ in by_file.get(rel, [])}  # anything that runs code in the file
+            out[k] = by_file.tests_in_file(rel)  # anything that runs code in the file
             continue
-        span = [(s, e) for s, e, qq in fs if qq == q]
-        out[k] = {t for t, n in by_file.get(rel, []) if any(s <= n <= e for s, e in span)}
+        out[k] = by_file.tests_running(rel, [(s, e) for s, e, qq in fs if qq == q])
     return out
 
 
@@ -768,7 +769,7 @@ def refresh(a):
     if getattr(a, "file_level", False):
         whole = set(files)
     function_keys = {k for k in keys if k.split(":", 1)[0] not in whole}
-    rerun = {t for f in whole for t, _ in by_file.get(f, [])}
+    rerun = {t for f in whole for t in by_file.tests_in_file(f)}
     for selected in tests_for(m, function_keys, by_file).values():
         rerun |= selected
     gone = {t for t in test_files if not Path(t).exists()}
@@ -804,17 +805,17 @@ def refresh(a):
             m["tests_map"].pop(t, None)
     moved = {f: line_map(old_source(m, m["prefix"] + f), Path(m["prefix"] + f).read_text())
              for f in files - whole if Path(m["prefix"] + f).exists()}
-    for t, v in m["tests_map"].items():
-        if any(l.rsplit(":", 1)[0] in moved for l in v["lines"]):
-            kept = []
-            for l in v["lines"]:
-                f, n = l.rsplit(":", 1)
-                if f not in moved:
-                    kept.append(l)
-                elif int(n) in moved[f]:
-                    kept.append(f"{f}:{moved[f][int(n)]}")
-            v["lines"] = kept
-    m["tests_map"].update(raw["tests"])
+    table = lines.SetTable(m["line_sets"])
+    renumbered = {}  # a set in a moved file -> the same lines where they are now
+    for number, (f, ranges) in enumerate(list(table.line_sets)):
+        if f in moved:
+            renumbered[number] = table.add(f, lines.to_ranges(moved[f][line] for line in lines.numbers_of(ranges)
+                                                                if line in moved[f]))
+    for v in m["tests_map"].values():
+        if any(number in renumbered for number in v["sets"]):
+            v["sets"] = sorted({renumbered.get(number, number) for number in v["sets"]})
+    m["tests_map"].update(lines.compact_tests(raw["tests"], table))
+    m["line_sets"] = table.line_sets
     calls = load_calls()
     calls = {test: run for test, run in calls.items() if test in m["tests_map"] and test not in raw["tests"]}
     calls.update(raw.get("calls", {}))
@@ -1076,10 +1077,11 @@ def ui_data(m):
             for n in range(s_, e + 1):
                 at_line[n].append(len(fns))
             fns.append([f"{rel}:{q}", s_, e, set()])
-        for t, n in by_file.get(rel, []):
+        for t, numbers in by_file.runs_in_file(rel):
             fns[fidx[f"{rel}:<module level>"]][3].add(tix[t])
-            for i in at_line.get(n, ()):
-                fns[i][3].add(tix[t])
+            for n in numbers:
+                for i in at_line.get(n, ()):
+                    fns[i][3].add(tix[t])
     vals = {}
     for k, f in m["functions"].items():
         if k in fidx:
@@ -1181,17 +1183,8 @@ def tests_running_lines(m, entries):
     """{key: tests that ran any line from start to end} for the given functions, one pass over each file's lines."""
     by_file = lines_index(m)
     found = defaultdict(set)
-    per_file = defaultdict(list)
     for entry in entries:
-        per_file[entry["path"][len(m["prefix"]):]].append(entry)
-    for rel, in_file in per_file.items():
-        keys_at_line = defaultdict(list)
-        for entry in in_file:
-            for line in range(entry["start"], entry["end"] + 1):
-                keys_at_line[line].append(entry["key"])
-        for test, line in by_file.get(rel, ()):
-            for key in keys_at_line.get(line, ()):
-                found[key].add(test)
+        found[entry["key"]] |= by_file.tests_running(entry["path"][len(m["prefix"]):], [(entry["start"], entry["end"])])
     return found
 
 

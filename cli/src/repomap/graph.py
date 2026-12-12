@@ -25,7 +25,7 @@ Values in test_calls come from the test suite and can contain fixture secrets. g
 import hashlib, json, re, sqlite3, time
 from pathlib import Path
 
-from . import static
+from . import lines, static
 
 DB = Path(".repomap/graph.db")
 CALL_KINDS = ("calls", "calls_by_name")
@@ -136,17 +136,27 @@ def put_runtime(db, memory, calls):
                    [(caller, callee, file_of(caller)) for caller, callee in edges if ":" in caller])
     db.executemany("INSERT OR IGNORE INTO arrows VALUES(?, ?, 'test_calls', 'runtime', 'tests')",
                    [(caller, callee) for caller, callee in edges if ":" not in caller])
-    rows = []
+    memory = lines.make_compact(memory)
+    line_sets = memory.get("line_sets", [])
+    functions_of_set = {}  # a line set -> {function key: its lines in the set}, worked out once per set
+
+    def by_function(number):
+        if number not in functions_of_set:
+            path, ranges = line_sets[number]
+            found = {}
+            for line in lines.numbers_of(ranges):
+                found.setdefault(innermost(spans.get(path, ()), line) or f"{path}:<module>", []).append(line)
+            functions_of_set[number] = found
+        return functions_of_set[number]
+
     for test, info in memory.get("tests_map", {}).items():
         db.execute("INSERT OR REPLACE INTO tests VALUES(?, ?)", (test, info.get("outcome")))
         lines_by_function = {}
-        for ref in info.get("lines", []):
-            path, _, line = ref.rpartition(":")
-            line = int(line)
-            key = innermost(spans.get(path, ()), line) or f"{path}:<module>"
-            lines_by_function.setdefault(key, []).append(line)
-        rows += [(test, key, json.dumps(sorted(lines))) for key, lines in lines_by_function.items()]
-    db.executemany("INSERT OR REPLACE INTO covers VALUES(?, ?, ?)", rows)
+        for number in info.get("sets", []):
+            for key, numbers in by_function(number).items():
+                lines_by_function.setdefault(key, []).extend(numbers)
+        db.executemany("INSERT OR REPLACE INTO covers VALUES(?, ?, ?)",
+                       [(test, key, json.dumps(sorted(numbers))) for key, numbers in lines_by_function.items()])
     known = {}
     for test, run in calls.items():
         put_test_run(db, test, run, known)
