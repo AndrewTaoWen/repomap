@@ -4,7 +4,7 @@
 
 Speaks MCP over stdio. Start it from the repo root (or pass --root); it reads .repomap/memory.json there,
 keeps it in memory, and re-reads it whenever the file changes (after a `refresh` from any client or shell).
-Needs `pip install repomap[mcp]`.
+Needs `pip install repomap-tests[mcp]`.
 """
 import argparse, functools, os, sys
 from pathlib import Path
@@ -15,7 +15,7 @@ try:
     from mcp.server.mcpserver.exceptions import ToolError
     from mcp.types import ToolAnnotations
 except ImportError:  # pragma: no cover
-    sys.exit("repomap-mcp needs the MCP SDK: pip install 'repomap[mcp]'")
+    sys.exit("repomap-mcp needs the MCP SDK: pip install 'repomap-tests[mcp]'")
 
 from . import __version__, cli, query
 
