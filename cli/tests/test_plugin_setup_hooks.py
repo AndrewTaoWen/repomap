@@ -7,7 +7,7 @@ from textwrap import dedent
 
 import pytest
 
-from conftest import git, repomap
+from conftest import with_lines, git, repomap
 
 
 @pytest.fixture(scope="module")
@@ -77,6 +77,6 @@ def test_what_a_setup_hook_runs_counts_for_every_test_in_the_class(class_set_up_
 
 def test_a_test_outside_the_classes_does_not_get_their_setup(class_set_up_by_a_hook):
     """The hook prepared nothing for the test outside any class, so it must not be picked for 'prepare'."""
-    memory = json.loads((class_set_up_by_a_hook / ".repomap" / "memory.json").read_text())
+    memory = with_lines(json.loads((class_set_up_by_a_hook / ".repomap" / "memory.json").read_text()))
     lines = memory["tests_map"]["tests/test_tables.py::test_outside_any_class"]["lines"]
     assert "tables/__init__.py:5" not in lines, lines

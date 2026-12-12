@@ -11,6 +11,15 @@ TASKBOARD = CLI / "examples" / "taskboard"
 sys.path.insert(0, str(CLI / "src"))
 
 
+def with_lines(memory):
+    """A saved memory with each test's lines spelled out as 'file.py:LINE' strings under "lines", as tests read them
+    (the memory itself keeps them as shared line sets: see repomap/lines.py)."""
+    from repomap import lines
+    for test, info in memory["tests_map"].items():
+        info["lines"] = lines.lines_of(memory, test)
+    return memory
+
+
 def git(cwd, *a):
     subprocess.run(["git", "-c", "user.email=t@t", "-c", "user.name=t", *a], cwd=cwd, check=True, capture_output=True)
 

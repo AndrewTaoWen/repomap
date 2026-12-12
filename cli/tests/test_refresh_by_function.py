@@ -2,12 +2,11 @@
 other tests is still right: after the refresh the recording matches a fresh full record of the same code."""
 import json, shutil, sys
 
-from conftest import git, repomap
+from conftest import with_lines, git, repomap
 
 
 def recording(repo):
-    memory = json.loads((repo / ".repomap" / "memory.json").read_text())
-    return memory
+    return with_lines(json.loads((repo / ".repomap" / "memory.json").read_text()))
 
 
 def test_a_refresh_matches_a_full_record_after_an_edit_that_moves_lines(shop, tmp_path):
