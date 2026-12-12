@@ -4,8 +4,23 @@
   "description": "Follow a test's calls with the values that moved between functions, beside your code.",
   "version": "0.1.0",
   "publisher": "andrewtaowen",
-  "private": true,
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/AndrewTaoWen/repomap.git",
+    "directory": "vscode-extension"
+  },
+  "homepage": "https://github.com/AndrewTaoWen/repomap/tree/main/vscode-extension#readme",
+  "bugs": {
+    "url": "https://github.com/AndrewTaoWen/repomap/issues"
+  },
+  "keywords": [
+    "python",
+    "pytest",
+    "tracing",
+    "call graph",
+    "test impact"
+  ],
   "engines": {
     "vscode": "^1.94.0"
   },
@@ -115,7 +130,7 @@
     "copy-assets": "node scripts/copy-assets.js",
     "compile": "npm run copy-assets && tsc -p .",
     "test": "npm run compile && mocha \"out/test/**/*.test.js\"",
-    "package": "npm run compile && vsce package --allow-missing-repository"
+    "package": "npm run compile && vsce package"
   },
   "devDependencies": {
     "@types/mocha": "10.0.10",
