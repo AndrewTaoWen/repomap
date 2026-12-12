@@ -6,6 +6,9 @@
         calls in order with short argument/return values in .repomap/calls.json (--steps N caps rows per
         test, default 500, 0 = off; --no-values; --repr-len N). Values come from your tests and can hold
         fixture secrets: .repomap/ is local data, don't commit it.
+        --part-size N records big suites in parts of about N tests (whole test files), each saved as it ends
+        (--parts-dir, default .repomap/parts); the same command again resumes after a crash. --jobs J runs J parts
+        side by side.
   repomap impact   [TARGET ...] [--diff [REV]] [--graph [--level L] [--cutoff C]] [--json]
         TARGET is a function name (or part of one) or path.py:LINE. With --diff (or no target),
         uses your uncommitted changes against the recorded commit. Reads only the memory file.
@@ -43,7 +46,7 @@
 
 Run from the repo root. Needs Python 3.12+ in the interpreter that runs the tests.
 """
-import argparse, ast, difflib, hashlib, json, os, re, shlex, subprocess, sys, tempfile, time
+import argparse, ast, difflib, hashlib, json, os, re, shlex, shutil, subprocess, sys, tempfile, time
 from collections import defaultdict
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -132,6 +135,15 @@ def selection(m):
 def trace(m, test_args, out, plugin=None, extra_env=None, progress=None):
     """Run the tests under the tracer and return what it wrote to out. With progress (a label such as 'Recording'),
     show how many tests have finished while it runs."""
+    cmd, env = traced_pytest(m, test_args, out, plugin, extra_env)
+    returncode, stdout, stderr = run_showing_progress(cmd, env, Path(out).parent / "progress", label=progress)
+    if not Path(out).exists():
+        sys.exit(f"Tracing failed:\n{stdout[-2000:]}\n{stderr[-2000:]}")
+    return {**json.loads(Path(out).read_text()), "exit": returncode, "output": stdout + stderr}
+
+
+def traced_pytest(m, test_args, out, plugin=None, extra_env=None):
+    """The pytest command and environment that run test_args under the tracer, which writes what it saw to out."""
     opts = m.get("trace_opts", {})
     env = {**os.environ, "PYTHONPATH": os.pathsep.join([str(Path(m["package"]).parent), str(PLUGIN),
                                                         os.environ.get("PYTHONPATH", "")]),
@@ -144,10 +156,7 @@ def trace(m, test_args, out, plugin=None, extra_env=None, progress=None):
            **(extra_env or {})}
     cmd = [m["python"], "-m", "pytest", "-q", "-p", "no:cacheprovider", "-p", "no:randomly", "-o", "addopts=",
            "-p", "repomap_trace", *(["-p", plugin] if plugin else []), *m.get("pytest_args", []), *test_args]
-    returncode, stdout, stderr = run_showing_progress(cmd, env, Path(out).parent / "progress", label=progress)
-    if not Path(out).exists():
-        sys.exit(f"Tracing failed:\n{stdout[-2000:]}\n{stderr[-2000:]}")
-    return {**json.loads(Path(out).read_text()), "exit": returncode, "output": stdout + stderr}
+    return cmd, env
 
 
 PROGRESS_EVERY_SECONDS = 30  # how often a progress line is printed when stderr is not a terminal
@@ -375,11 +384,20 @@ def record(a):
         m["hide_tests"] = True
     if getattr(a, "pytest_args", None):  # kept, so refresh and graph update run the tests the same way
         m["pytest_args"] = shlex.split(a.pytest_args) if isinstance(a.pytest_args, str) else list(a.pytest_args)
+    part_size = getattr(a, "part_size", None)
+    if part_size:  # kept, so a full re-trace from 'graph update' runs in parts too
+        m["parts"] = dict(size=part_size, jobs=getattr(a, "jobs", 1) or 1)
     t0 = time.time()
+    parts_folder = None
     with tempfile.TemporaryDirectory() as td:
         if getattr(a, "keyword", None):
             m["keyword"] = a.keyword
-        raw = trace(m, selection(m), Path(td) / "map.json", progress="Recording")
+        if part_size:
+            from . import parts
+            raw, parts_folder = parts.record_in_parts(sys.modules[__name__], m, selection(m), part_size,
+                                                      m["parts"]["jobs"], getattr(a, "parts_dir", None))
+        else:
+            raw = trace(m, selection(m), Path(td) / "map.json", progress="Recording")
     if getattr(a, "keep", False):  # replacing a recording that works: only by one that ran
         check_ran(raw)
     m.update(prefix=package_prefix(m["package"]), tests_map=raw["tests"], functions=raw["functions"],
@@ -387,8 +405,12 @@ def record(a):
     m.update(full_commit=m["commit"], full_recorded=m["recorded"])  # the graph's recompute rules count from here
     save(m)
     save_calls(raw.get("calls", {}))
+    if parts_folder is not None:  # everything is in the memory now: the saved parts are no longer needed
+        shutil.rmtree(parts_folder, ignore_errors=True)
     res = dict(tests=len(raw["tests"]), functions=len(raw["functions"]), edges=len(raw["edges"]),
                seconds=round(time.time() - t0, 1), memory=str(MEM), commit=m["commit"])
+    if "parts" in raw:
+        res["parts"] = raw["parts"]
     if not getattr(a, "quiet", False) and not getattr(a, "no_graph", False):  # 'graph update' builds it itself
         res["graph"] = build_graph(m)
     if getattr(a, "json", False):
@@ -880,7 +902,9 @@ def graph_update(args):
                                   repr_len=opts.get("repr_len", 300), trust_repr=opts.get("trust_repr", []),
                                   hide_tests=memory.get("hide_tests", False), steps_for=opts.get("steps_for"),
                                   no_subprocesses=not opts.get("subprocesses", True),
-                                  pytest_args=memory.get("pytest_args")))
+                                  pytest_args=memory.get("pytest_args"),
+                                  part_size=(memory.get("parts") or {}).get("size"),
+                                  jobs=(memory.get("parts") or {}).get("jobs", 1)))
         did = "full re-trace (" + "; ".join(plan["reasons"]) + ")"
     elif stale:
         refreshed = refresh(argparse.Namespace(diff=None, by_file=False, quiet=True))
@@ -1400,6 +1424,11 @@ def main():
                    "(for example --pytest-args='--nomemory -p no:xdist'); kept for refresh and graph update")
     r.add_argument("--no-graph", action="store_true", help="don't build .repomap/graph.db after recording "
                    "(flow, the editor and 'impact --graph' need it; 'repomap graph update' builds it later)")
+    r.add_argument("--part-size", type=int, metavar="N", help="record in parts of about N tests (whole test files), "
+                   "each saved as it finishes: running the same record again after a crash or restart resumes")
+    r.add_argument("--jobs", type=int, default=1, metavar="J", help="with --part-size: parts run side by side")
+    r.add_argument("--parts-dir", metavar="DIR", help="with --part-size: where finished parts are saved until the "
+                   "end (default .repomap/parts); a folder that outlives the machine lets another one resume")
     r.add_argument("--json", action="store_true")
     i = sub.add_parser("impact")
     i.add_argument("targets", nargs="*")

@@ -28,6 +28,7 @@ Record once, then look up a change before (or after) you make it, without runnin
 
 ```
 repomap record --package src/werkzeug          # traces the suite once; werkzeug: 33 s, memory in .repomap/
+repomap record --part-size 2000 --jobs 3       # a big suite in parts, each saved as it ends; run again to resume
 repomap impact Range.range_for_length          # or path.py:LINE, or no argument for your uncommitted diff
 repomap refresh                                # after a change: re-trace only tests that run the changed files
                                                # code that can't run (a syntax or import error) is refused: the recording stays
