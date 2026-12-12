@@ -1,7 +1,7 @@
 # repomap for VS Code
 
 **Status: first version.** The Flow panel, following the cursor, lenses, hover values and "run with values…" work. Not yet: the impact
-view for the current diff, "run affected tests", and a Marketplace release (install the `.vsix` for now).
+view for the current diff and "run affected tests".
 
 A **Flow** panel next to the terminal follows one test's calls as boxes and arrows, with the values that went in and
 came back, in your editor's own theme. It is the same view as `repomap serve`'s Flow page (both load
@@ -51,7 +51,11 @@ When `.repomap/graph.db` or `.repomap/runs.json` changes (after `repomap record`
 ## Try it
 
 1. Record a project once: `repomap record`, then `repomap graph update` (see `cli/README.md`).
-2. Build and install the extension:
+2. Install the extension: search for **repomap** by andrewtaowen in the Extensions view, or run
+   `code --install-extension andrewtaowen.repomap`. Cursor and VSCodium get it from Open VSX under the same name.
+   Needs VS Code 1.94 or newer, and the `repomap` command: `pip install repomap-tests`.
+
+   To build it yourself instead:
    ```
    cd vscode-extension
    npm install
@@ -59,7 +63,6 @@ When `.repomap/graph.db` or `.repomap/runs.json` changes (after `repomap record`
    code --install-extension repomap-0.1.0.vsix
    ```
    Or open this folder in VS Code and press F5 to start a window with the extension loaded.
-   Needs VS Code 1.94 or newer.
 3. Open the recorded project, then **Repomap: Show flow** from the command palette (or the Repomap tab in the panel).
 
 If repomap isn't on your `PATH`, set **repomap.command**, e.g. `python -m repomap` or
