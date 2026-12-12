@@ -14,6 +14,7 @@ import gzip, json, os, shutil, subprocess, sys, time
 from pathlib import Path
 
 PLAN = "plan.json"  # what the parts folder was made for, and the parts; a different recording starts over
+RUNNING = Path(".repomap/parts-running")  # where parts being traced write, before they are packed into the folder
 
 
 def part_name(number):
@@ -98,6 +99,7 @@ def run_parts(cli, memory, parts, folder, jobs=1, label="Recording"):
     line for the whole recording. Stops, keeping what is saved, if a part's tests could not run."""
     total = sum(part["tests"] for part in parts)
     waiting = [number for number in range(len(parts)) if not saved_part(folder, number).exists()]
+    shutil.rmtree(RUNNING, ignore_errors=True)
     done_before = sum(parts[number]["tests"] for number in range(len(parts)) if number not in waiting)
     if done_before:
         sys.stderr.write(f"Resuming: {len(parts) - len(waiting)} of {len(parts)} parts ({done_before:,} tests) "
@@ -110,10 +112,12 @@ def run_parts(cli, memory, parts, folder, jobs=1, label="Recording"):
     while waiting or running:
         while waiting and len(running) < max(1, jobs):
             number = waiting.pop(0)
-            work = folder / part_name(number)
+            # the tracer writes next to the memory, not in the parts folder: that may be a network folder, which can
+            # cut a file short (one that caps files at 500 MB truncated a 524 MB part); only the packed part goes there
+            work = RUNNING / part_name(number)
             if work.exists():
                 shutil.rmtree(work)  # left half done by a run that stopped
-            work.mkdir()
+            work.mkdir(parents=True)
             cmd, env = cli.traced_pytest(memory, parts[number]["args"], work / "map.json")
             log = open(work / "output.log", "w")
             process = subprocess.Popen(cmd, env={**env, "REPOMAP_PROGRESS": str(work / "progress")},
@@ -125,7 +129,7 @@ def run_parts(cli, memory, parts, folder, jobs=1, label="Recording"):
                 continue
             log.close()
             del running[number]
-            if process.returncode not in (0, 1, 5) or not (work / "map.json").exists():
+            if process.returncode not in (0, 1, 5) or not complete(work / "map.json"):
                 for other, _, other_log in running.values():
                     other.kill()
                     other_log.close()
@@ -152,6 +156,17 @@ def run_parts(cli, memory, parts, folder, jobs=1, label="Recording"):
         sys.stderr.flush()
     if on_terminal and shown:
         sys.stderr.write("\n")
+    shutil.rmtree(RUNNING, ignore_errors=True)
+
+
+def complete(path):
+    """Whether the tracer finished writing its output: the file exists and ends the JSON object it began."""
+    try:
+        with open(path, "rb") as written:
+            written.seek(max(0, path.stat().st_size - 2))
+            return written.read() == b"}}"
+    except OSError:
+        return False
 
 
 def read_progress(work):

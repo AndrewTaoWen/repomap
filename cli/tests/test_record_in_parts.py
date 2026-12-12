@@ -120,3 +120,12 @@ def test_a_changed_tree_starts_the_parts_over(shop, tmp_path):
     (folder / "part-0000.json.gz").write_bytes(b"stale")
     result = record(shop, "--part-size", "8", "--parts-dir", str(folder))
     assert result["tests"] == 18
+
+
+def test_a_cut_short_output_is_not_saved_as_a_part(tmp_path):
+    """A network folder cut a 524 MB part off at 500 MB and the half-written file was saved as finished. A part only
+    counts once the tracer's output ends the JSON object it began."""
+    whole, cut = tmp_path / "whole.json", tmp_path / "cut.json"
+    whole.write_text('{"tests": {}, "calls": {}}')
+    cut.write_text('{"tests": {}, "calls": {"t": {"rows": [["la')
+    assert parts.complete(whole) and not parts.complete(cut) and not parts.complete(tmp_path / "missing.json")
