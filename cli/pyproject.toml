@@ -29,7 +29,7 @@ repomap = "repomap.cli:main"
 repomap-mcp = "repomap.mcp_server:main"
 
 [project.urls]
-Homepage = "https://github.com/AndrewTaoWen/devex-lab/tree/main/cli"
+Homepage = "https://github.com/AndrewTaoWen/repomap/tree/main/cli"
 
 [tool.setuptools.dynamic]
 version = { attr = "repomap.__version__" }
