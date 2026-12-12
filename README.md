@@ -102,8 +102,8 @@ cd vscode-extension && npm install && npm run package
 code --install-extension repomap-0.1.0.vsix
 
 # Claude Code: the repomap skill + MCP server as a plugin
-/plugin marketplace add AndrewTaoWen/devex-lab
-/plugin install repomap@devex-lab
+/plugin marketplace add AndrewTaoWen/repomap
+/plugin install repomap@repomap
 ```
 
 Live pages (private until shared): [Werkzeug Repo Map](https://claude.ai/artifact/RVd9ak5h1iP4Zhkck5CoPc), [Werkzeug Change Impact](https://claude.ai/artifact/9AEvdA1qQ2EcVkbdqfVmjq), [Shopkit Impact Examples](https://claude.ai/artifact/5QMS2QWpJhtr9LEPttiyeG).
