@@ -16,11 +16,12 @@ The viewer is [Werkzeug Change Impact](https://claude.ai/artifact/9AEvdA1qQ2EcVk
 ## Install
 
 ```
-pip install "./cli[mcp]"     # `repomap` and `repomap-mcp` commands; drop [mcp] for the CLI only
-python cli/repomap.py ...    # or run it from the checkout without installing
+pip install "repomap-tests[mcp]"   # `repomap` and `repomap-mcp` commands; drop [mcp] for the CLI only
+pip install "./cli[mcp]"           # or from a checkout of the repo
+python cli/repomap.py ...          # or run it from the checkout without installing
 ```
 
-The package is pure Python with no dependencies besides the optional MCP SDK. The tests you trace run in the repo's own interpreter (its `.venv` if it has one, or `--python`), which needs pytest and Python 3.12+. Every command takes `--json`. See [`docs/mcp-server.md`](../docs/mcp-server.md) for the MCP tools and [`claude-plugin/`](../claude-plugin/README.md) for the Claude Code plugin.
+PyPI calls the package `repomap-tests` because `repomap` is too close to the existing `repo-map` project there; the commands and the import are still `repomap`. The package is pure Python with no dependencies besides the optional MCP SDK. The tests you trace run in the repo's own interpreter (its `.venv` if it has one, or `--python`), which needs pytest and Python 3.12+. Every command takes `--json`. See [`docs/mcp-server.md`](https://github.com/AndrewTaoWen/repomap/blob/main/docs/mcp-server.md) for the MCP tools and [`claude-plugin/`](https://github.com/AndrewTaoWen/repomap/blob/main/claude-plugin/README.md) for the Claude Code plugin.
 
 ## Everyday use: `repomap`
 
@@ -237,7 +238,7 @@ remove = ["werkzeug/_internal.py:_wsgi_encoding_dance"] # never a landmark
 
 Coupling groups come from greedy modularity merging (Clauset, Newman and Moore) over the call arrows. It is deterministic, and functions with no calls in or out stay grouped with their file.
 
-Whether these views actually help a newcomer is the [five-question check](werkzeug/readable-check.md): five werkzeug questions answered with the views and with plain code search.
+Whether these views actually help a newcomer is the [five-question check](https://github.com/AndrewTaoWen/repomap/blob/main/cli/werkzeug/readable-check.md): five werkzeug questions answered with the views and with plain code search.
 
 ## Call order and values per test
 

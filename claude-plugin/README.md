@@ -10,8 +10,7 @@
 The plugin starts the `repomap-mcp` command, so install the package first, into any environment on your `PATH` (it doesn't need to be the project's environment):
 
 ```
-pip install "repomap[mcp] @ git+https://github.com/AndrewTaoWen/repomap#subdirectory=cli"
-# once it is on PyPI:  pip install "repomap[mcp]"   or   pipx install "repomap[mcp]"
+pip install "repomap-tests[mcp]"      # or: pipx install "repomap-tests[mcp]"
 ```
 
 Then, in Claude Code:

@@ -1,9 +1,9 @@
 # repomap MCP server
 
-**Status: v0.1.** `repomap-mcp` exposes the repomap memory as MCP tools, so any agent (Claude Code, IDE assistants) gets change impact without shelling out and parsing text. The code is [`cli/src/repomap/mcp_server.py`](../cli/src/repomap/mcp_server.py), part of the `repomap` package.
+**Status: v0.1.** `repomap-mcp` exposes the repomap memory as MCP tools, so any agent (Claude Code, IDE assistants) gets change impact without shelling out and parsing text. The code is [`cli/src/repomap/mcp_server.py`](../cli/src/repomap/mcp_server.py), part of the `repomap-tests` pip package.
 
 ```
-pip install "./cli[mcp]"        # from this repo; PyPI: pip install "repomap[mcp]"
+pip install "repomap-tests[mcp]"         # or from this repo: pip install "./cli[mcp]"
 repomap-mcp [--root DIR]                 # stdio; root defaults to $REPOMAP_ROOT_DIR, $CLAUDE_PROJECT_DIR, then cwd
 ```
 
