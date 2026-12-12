@@ -13,7 +13,7 @@ A file with more than N tests is a part by itself. '--jobs J' runs J parts side 
 import gzip, json, os, shutil, subprocess, sys, time
 from pathlib import Path
 
-from . import lines
+from . import callstore, lines
 
 PLAN = "plan.json"  # what the parts folder was made for, and the parts; a different recording starts over
 RUNNING = Path(".repomap/parts-running")  # where parts being traced write, before they are packed into the folder
@@ -198,7 +198,11 @@ def add_summary(into, more):
 
 def merge(folder, count):
     """Every saved part merged into one result, shaped like a single traced run's output."""
-    tests, functions, edges, calls = {}, {}, set(), {}
+    tests, functions, edges = {}, {}, set()
+    # written as it goes, never all in memory (see callstore.py), and next to the memory rather than in the parts
+    # folder: that may be a network folder, which can refuse files of several GB
+    merged_calls = Path(".repomap/calls.merging.json")
+    calls = callstore.Writer(merged_calls)
     table = lines.SetTable()
     for number in range(count):
         with gzip.open(saved_part(folder, number), "rb") as packed:
@@ -210,8 +214,11 @@ def merge(folder, count):
             else:
                 functions[key] = info
         edges |= {tuple(edge) for edge in part["edges"]}
-        calls.update(part.get("calls") or {})
-    return {"tests": tests, "line_sets": table.line_sets, "functions": functions, "edges": sorted(list(edge) for edge in edges), "calls": calls,
+        for test, run in (part.get("calls") or {}).items():
+            calls.add(test, run)
+    calls.close()
+    return {"tests": tests, "line_sets": table.line_sets, "functions": functions,
+            "edges": sorted(list(edge) for edge in edges), "calls": callstore.StoredCalls(merged_calls),
             "exit": 0, "output": ""}
 
 

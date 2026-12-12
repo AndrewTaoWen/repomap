@@ -46,13 +46,13 @@
 
 Run from the repo root. Needs Python 3.12+ in the interpreter that runs the tests.
 """
-import argparse, ast, difflib, hashlib, json, os, re, shlex, shutil, subprocess, sys, tempfile, time
+import argparse, ast, difflib, hashlib, itertools, json, os, re, shlex, shutil, subprocess, sys, tempfile, time
 from collections import defaultdict
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
-from . import lines
+from . import callstore, lines
 
 HERE = Path(__file__).resolve().parent
 PLUGIN = HERE / "_plugin"  # only the pytest plugin goes on the traced interpreter's path
@@ -336,15 +336,21 @@ def guess_python():
 
 
 def load_calls():
+    """The recorded call order, read a test at a time (see callstore.py): get(test), 'in', items()."""
     try:
-        return json.loads(CALLS.read_text())
+        return callstore.StoredCalls(CALLS)
     except (OSError, ValueError):
         return {}
 
 
 def save_calls(calls):
-    CALLS.parent.mkdir(exist_ok=True)
-    CALLS.write_text(json.dumps(calls, separators=(",", ":")))
+    """Write calls.json from a dict or a stream of (test, run) pairs, one test per line. A finished file written
+    elsewhere (record in parts) is moved into place."""
+    if isinstance(calls, callstore.StoredCalls) and calls.whole is None and calls.path.resolve() != CALLS.resolve():
+        CALLS.parent.mkdir(exist_ok=True)
+        shutil.move(calls.path, CALLS)
+        return
+    callstore.save(CALLS, calls)
 
 
 def check_can_record(package, python):
@@ -816,10 +822,9 @@ def refresh(a):
             v["sets"] = sorted({renumbered.get(number, number) for number in v["sets"]})
     m["tests_map"].update(lines.compact_tests(raw["tests"], table))
     m["line_sets"] = table.line_sets
-    calls = load_calls()
-    calls = {test: run for test, run in calls.items() if test in m["tests_map"] and test not in raw["tests"]}
-    calls.update(raw.get("calls", {}))
-    save_calls(calls)
+    new_calls = raw.get("calls", {})
+    save_calls(itertools.chain(new_calls.items(), ((test, run) for test, run in load_calls().items()
+                                                   if test in m["tests_map"] and test not in raw["tests"])))
     touched = {m["prefix"] + f for f in files}
     # calls to or from a changed function are only known from the re-traced tests, which ran every one of them
     m["edges"] = [e for e in m["edges"] if not any(x.split(":", 1)[0] in whole or owns(x, function_keys) for x in e)]
@@ -1202,9 +1207,7 @@ def raise_cap(test, steps):
     if run is None:
         sys.exit(f"Could not re-run {test}:\n" + "\n".join(raw["output"].splitlines()[-8:]))
     save(m)
-    calls = load_calls()
-    calls[test] = run
-    save_calls(calls)
+    save_calls(itertools.chain([(test, run)], load_calls().items()))
     if graph.DB.exists():
         db = graph.connect()
         with db:
