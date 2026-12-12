@@ -1,5 +1,5 @@
 [build-system]
-requires = ["setuptools>=69"]
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -8,6 +8,8 @@ dynamic = ["version"]
 description = "Remember what your test suite runs, then ask what a change will touch and which tests to run, without running anything."
 readme = "README.md"
 requires-python = ">=3.12"
+license = "MIT"
+license-files = ["LICENSE"]
 keywords = ["testing", "pytest", "test-selection", "change-impact", "mcp", "ai-agents"]
 classifiers = [
     "Development Status :: 3 - Alpha",

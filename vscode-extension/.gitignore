@@ -6,3 +6,5 @@ media/flow.js
 media/flow.css
 media/d3.min.js
 media/d3-LICENSE.txt
+# copied from the repository root by 'npm run copy-assets'
+LICENSE
