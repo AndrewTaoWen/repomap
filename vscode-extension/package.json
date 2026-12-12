@@ -136,7 +136,7 @@
     "@types/mocha": "10.0.10",
     "@types/node": "20.17.10",
     "@types/vscode": "1.94.0",
-    "@vscode/vsce": "3.6.0",
+    "@vscode/vsce": "4.1.1",
     "mocha": "10.8.2",
     "typescript": "5.9.3"
   }
