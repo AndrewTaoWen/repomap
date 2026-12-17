@@ -61,7 +61,7 @@ repomap began as a side tool in an experiment called **futurebench**. It asked w
 - **Trying the VS Code extension on a real project.** The first version is built and its 121 unit tests pass, but it hasn't been used day to day in real VS Code yet. Next in the panel: the impact of the change you're making right now, and a "run the affected tests" button.
 - **Making the local web view easier to learn.** A short "how to read this" line with a worked example in the panel, and checking whether the views help an AI agent more than plain code search.
 - **JavaScript and TypeScript support.** Being planned now, so repomap can record JS/TS projects too.
-- **Shipping it.** Pick a license, then publish the `repomap` package to PyPI and the extension to the VS Code Marketplace.
+- **Shipping it.** MIT licensed. The pip package is `repomap-tests` (PyPI refuses `repomap` as too close to `repo-map`), and the extension is `andrewtaowen.repomap`. Tagging a version publishes both; see [docs/releasing.md](docs/releasing.md).
 
 The full priority list is in [ROADMAP.md](ROADMAP.md).
 
@@ -90,16 +90,16 @@ tests/              repo-level tests for repomap's tracer and snapshot
 
 ```
 # install, record a project's tests once, then look
-pip install "./cli[mcp]"            # or run python cli/repomap.py without installing
+pip install "repomap-tests[mcp]"    # the commands are repomap and repomap-mcp; or pip install "./cli[mcp]" from a checkout
 cd path/to/your/project
 repomap record --package src/mypkg  # also builds the code graph the Flow and Graph views use
                                     # needs Python 3.12+; pytest options: --pytest-args="--nomemory"
 repomap serve                       # the browser page at http://localhost:8765
 repomap impact                      # your uncommitted changes, on the command line
 
-# VS Code: build and install the extension (needs VS Code 1.94+)
-cd vscode-extension && npm install && npm run package
-code --install-extension repomap-0.1.0.vsix
+# VS Code (1.94+): install "repomap" by andrewtaowen from the Marketplace, or
+code --install-extension andrewtaowen.repomap
+# (Cursor and VSCodium: the same name on Open VSX. To build it yourself: cd vscode-extension && npm install && npm run package)
 
 # Claude Code: the repomap skill + MCP server as a plugin
 /plugin marketplace add AndrewTaoWen/repomap
@@ -109,3 +109,7 @@ code --install-extension repomap-0.1.0.vsix
 Live pages (private until shared): [Werkzeug Repo Map](https://claude.ai/artifact/RVd9ak5h1iP4Zhkck5CoPc), [Werkzeug Change Impact](https://claude.ai/artifact/9AEvdA1qQ2EcVkbdqfVmjq), [Shopkit Impact Examples](https://claude.ai/artifact/5QMS2QWpJhtr9LEPttiyeG).
 
 Recordings keep real values from your tests, which can include secrets from test fixtures. `.repomap/` is local data: keep it out of git, and use `repomap record --no-values` on suites with real credentials.
+
+## License
+
+MIT, see [LICENSE](LICENSE).

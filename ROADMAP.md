@@ -21,7 +21,7 @@ futurebench, the reward benchmark repomap grew out of, has its own repo and road
 
 1. **Use the VS Code extension on a real project.** Install the `.vsix` and use it day to day, then fix what gets in the way. Then add the impact view for the current diff in the panel, a "run affected tests" command, and gutter marks per line. ([vscode-extension](vscode-extension/README.md))
 2. **Make the local web view easier to learn.** A short "how to read this" line with a worked example in the Flow panel. Run the five-question check against an AI agent too: the views versus plain code search. ([cli](cli/README.md#readable-graph-views))
-3. **Ship it.** Pick a license. Publish `repomap` to PyPI and the extension to the VS Code Marketplace. Add a `pytest --repomap` entry point and a versioned JSON schema for `.repomap/` and the `--json` output, so the extension and other tools can rely on it. ([cli](cli/README.md), [mcp-server](docs/mcp-server.md))
+3. **Ship it.** MIT license, the `repomap-tests` pip package and the `andrewtaowen.repomap` extension, released from one tag ([docs/releasing.md](docs/releasing.md)). Add a `pytest --repomap` entry point and a versioned JSON schema for `.repomap/` and the `--json` output, so the extension and other tools can rely on it. ([cli](cli/README.md), [mcp-server](docs/mcp-server.md))
 
 ## Then (1 to 2 months)
 

@@ -67,3 +67,13 @@ def test_the_release_workflow_publishes_with_the_extensions_own_vsce():
     published_with = {line.split("@vscode/vsce@")[1].split()[0] for line in workflow.splitlines() if "@vscode/vsce@" in line}
     assert published_with == {vsce_version}
     assert "https://pypi.org/project/repomap-tests/" in workflow
+
+
+def test_install_steps_use_the_pypi_name():
+    """'pip install repomap' would fetch nothing (or someone else's package later), so the docs say repomap-tests."""
+    import re
+    docs = ["README.md", "cli/README.md", "claude-plugin/README.md", "claude-plugin/skills/repomap/SKILL.md",
+            "docs/mcp-server.md", "docs/releasing.md", "vscode-extension/README.md"]
+    wrong = [(name, found) for name in docs
+             for found in re.findall(r"pip install ['\"]?repomap(?![-\w])\S*", (REPO / name).read_text())]
+    assert wrong == []
