@@ -16,9 +16,7 @@ A real example, from the small Flask to-do app that comes with repomap: a test f
 
 ## Demo
 
-[![repomap in VS Code: hovering due_label shows the values it was called with, and the Flow panel shows the call it came from](docs/demo/repomap-demo-still.jpg)](docs/demo/repomap-demo.mp4)
-
-A 73-second video of the steps below, in real VS Code on the to-do app that comes with repomap. Click the picture to play it.
+Screenshots of each step below, taken in real VS Code on the to-do app that comes with repomap.
 
 ### Try the same demo yourself (about 5 minutes)
 
@@ -36,19 +34,33 @@ You need Python 3.12+, VS Code 1.94+, Node.js (to build the extension) and git.
    ```
    repomap record --package src/taskboard && repomap graph update
    ```
+
+   ![The terminal after recording: 14 tests, 35 functions and 37 calls saved](docs/demo/step2-record.jpg)
 3. **Open it in VS Code** with `code .` and open `src/taskboard/render.py`. Above `def due_label` you'll see lenses like "10 tests run this | show flow".
+
+   ![Lenses above def due_label: run with values, 10 tests run this, show flow](docs/demo/step3-lenses.jpg)
 4. **Hover `due_label`.** The popup shows the values its first recorded call got (`due = None`) and what came back (`''`).
+
+   ![Hovering due_label shows due = None, today = a date, and that it returned an empty string](docs/demo/step4-hover.jpg)
 5. **Open the Flow panel.** Run **Repomap: Show flow** from the command palette (Ctrl+Shift+P, or Cmd+Shift+P on a Mac), or click "show flow" on the lens. Put your cursor inside `due_label` and the panel jumps to a test that called it. Press **Play** to step through that test's calls; each box is a function and each arrow carries the values passed in and returned.
-6. **Change a function and ask what it affects.** In `due_label`, change the last line to `return "tomorrow"` and save. Then in a terminal:
+
+   ![The Flow panel playing one test: boxes for each function, with the values passed between them](docs/demo/step5-flow-panel.jpg)
+6. **Change a function and ask what it affects.** In `due_label`, change `return "due tomorrow"` to `return "tomorrow"` and save. Then in a terminal:
    ```
    repomap impact
    ```
    It lists what your edit reaches and the exact tests to run, without running anything.
+
+   ![repomap impact after editing due_label: 2 callers and 10 of 14 tests to run, with the pytest command](docs/demo/step6-impact.jpg)
 7. **See the same map in your browser.**
    ```
    repomap serve --open
    ```
    The **Change** tab shows your edit in the middle, the tests that run it on the left and the code that calls it on the right. The **Flow** tab is the same view as the VS Code panel.
+
+   ![The Change tab: the edited due_label in the middle, the test files on the left, its callers on the right](docs/demo/step7a-serve-change.jpg)
+
+   ![The Flow tab in the browser: clean_title got '  Buy   milk ' and returned 'Buy milk'](docs/demo/step7b-serve-flow.jpg)
 
 To undo the edit afterwards, run `git checkout -- .` in `/tmp/taskboard`.
 
