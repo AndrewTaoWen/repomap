@@ -59,8 +59,8 @@ When `.repomap/graph.db` or `.repomap/runs.json` changes (after `repomap record`
    ```
    cd vscode-extension
    npm install
-   npm run package          # makes repomap-0.1.4.vsix
-   code --install-extension repomap-0.1.4.vsix
+   npm run package          # makes repomap-0.1.5.vsix
+   code --install-extension repomap-0.1.5.vsix
    ```
    Or open this folder in VS Code and press F5 to start a window with the extension loaded.
 3. Open the recorded project, then **Repomap: Show flow** from the command palette (or the Repomap tab in the panel).

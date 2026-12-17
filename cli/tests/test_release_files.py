@@ -131,3 +131,16 @@ def test_install_steps_use_the_extensions_real_marketplace_id():
              if found != marketplace_id]
     assert wrong == []
     assert "andrewtaowen.repomap" not in " ".join((REPO / name).read_text() for name in docs)
+
+
+def test_the_extension_ships_a_128_pixel_png_icon_for_the_marketplace():
+    """The Marketplace only shows an icon given as a PNG; 128 x 128 is its listed size."""
+    extension = json.loads((REPO / "vscode-extension" / "package.json").read_text())
+    icon = REPO / "vscode-extension" / extension["icon"]
+    header = icon.read_bytes()[:24]
+    assert header[:8] == b"\x89PNG\r\n\x1a\n"
+    assert (int.from_bytes(header[16:20], "big"), int.from_bytes(header[20:24], "big")) == (128, 128)
+
+
+def test_the_readme_header_shows_the_logo():
+    assert '<img src="docs/logo/repomap.svg"' in (REPO / "README.md").read_text().splitlines()[0]
