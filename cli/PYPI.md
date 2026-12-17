@@ -68,7 +68,7 @@ clean_title('  Buy   milk ') returned 'Buy milk'
 
 - **Impact:** `repomap impact` lists what your edit touches and the exact tests to re-run
 - **Browser view:** `repomap serve --open` shows callers, tests and values
-- **VS Code extension:** lenses and hovers above each function (`code --install-extension andrewtaowen.repomap`)
+- **VS Code extension:** lenses and hovers above each function (`code --install-extension repomap-tools.repomap`)
 - **MCP server:** `repomap-mcp` lets AI agents check impact before editing
 - **JSON:** add `--json` to any command
 

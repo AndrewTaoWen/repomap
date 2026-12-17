@@ -5,7 +5,7 @@ One tag publishes everything. The workflow is [`.github/workflows/release.yml`](
 | Piece | Where | Name |
 |---|---|---|
 | pip package | PyPI | `repomap-tests` (commands `repomap`, `repomap-mcp`; import `repomap`) |
-| VS Code extension | VS Code Marketplace, Open VSX | `andrewtaowen.repomap` |
+| VS Code extension | VS Code Marketplace, Open VSX | `repomap-tools.repomap` |
 | Claude Code plugin | this repo's plugin marketplace | `/plugin install repomap@repomap` (nothing to publish) |
 
 PyPI calls the package `repomap-tests` because it refuses new names that match an existing one once dashes, dots and
@@ -28,7 +28,7 @@ underscores are dropped, and `repo-map` already exists.
 ### VS Code Marketplace
 
 1. Create the publisher at [marketplace.visualstudio.com/manage/createpublisher](https://marketplace.visualstudio.com/manage/createpublisher),
-   signed in with a Microsoft account. ID: `andrewtaowen` (it must match `publisher` in `vscode-extension/package.json`).
+   signed in with a Microsoft account. ID: `repomap-tools` (it must match `publisher` in `vscode-extension/package.json`).
    Name: the display name you want on the Marketplace.
 2. On the publisher's page, open **Trusted Publishing → Create** and fill in:
    - Policy name: `Release workflow`
@@ -47,7 +47,7 @@ underscores are dropped, and `repo-map` already exists.
 1. Sign in at [open-vsx.org](https://open-vsx.org) with GitHub, link an Eclipse account and sign the publisher agreement
    (your profile page walks through both).
 2. Create an access token on the **Access Tokens** tab, then create the namespace once:
-   `npx ovsx create-namespace andrewtaowen -p <token>`.
+   `npx ovsx create-namespace repomap-tools -p <token>`.
 3. Add the token as a repository secret named `OVSX_PAT` (repo **Settings → Secrets and variables → Actions**).
    Without it the workflow skips Open VSX and says so.
 
@@ -58,8 +58,8 @@ underscores are dropped, and `repo-map` already exists.
 2. Tag main and push the tag:
    ```
    git checkout main && git pull
-   git tag v0.1.2
-   git push origin v0.1.2
+   git tag v0.1.3
+   git push origin v0.1.3
    ```
 3. The workflow checks that the tag matches the version, runs the release-file and extension tests, builds the wheel,
    sdist and `.vsix`, publishes them, and attaches all three to a GitHub release.
