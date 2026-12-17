@@ -57,3 +57,13 @@ def test_the_extension_names_its_repository_for_the_marketplace_page():
     extension = json.loads((REPO / "vscode-extension" / "package.json").read_text())
     assert extension["repository"]["url"] == "https://github.com/AndrewTaoWen/repomap.git"
     assert "private" not in extension
+
+
+def test_the_release_workflow_publishes_with_the_extensions_own_vsce():
+    """The workflow runs vsce by version; it should be the one the extension builds and tests with."""
+    workflow = (REPO / ".github" / "workflows" / "release.yml").read_text()
+    extension = json.loads((REPO / "vscode-extension" / "package.json").read_text())
+    vsce_version = extension["devDependencies"]["@vscode/vsce"]
+    published_with = {line.split("@vscode/vsce@")[1].split()[0] for line in workflow.splitlines() if "@vscode/vsce@" in line}
+    assert published_with == {vsce_version}
+    assert "https://pypi.org/project/repomap-tests/" in workflow
