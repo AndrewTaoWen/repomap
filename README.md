@@ -36,7 +36,7 @@ Runs on the small to-do app in `cli/examples/taskboard`.
 ```
 pip install "./cli[mcp]" flask pytest
 cd vscode-extension && npm install && npm run package
-code --install-extension repomap-0.1.3.vsix
+code --install-extension repomap-0.1.4.vsix
 cd .. && cp -r cli/examples/taskboard /tmp/taskboard && cd /tmp/taskboard
 git init -q && git add -A && git commit -qm init
 ```
