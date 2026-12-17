@@ -21,7 +21,7 @@
    ```
    repomap record
    ```
-   It finds your code folder (`src/mypkg` or `mypkg`) and says which one it used. If it asks, pass it: `repomap record --package src/mypkg`.
+   First it checks, without running anything, that pytest finds your tests. Then it uses the package your tests import (`src/mypkg` or `mypkg`) and says which. If they import several, pass one: `repomap record --package src/mypkg`.
 5. Install the VS Code extension and open the same folder:
    ```
    code --install-extension repomap-tools.repomap

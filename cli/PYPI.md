@@ -16,7 +16,7 @@
    ```
    repomap record
    ```
-   It finds your code folder (`src/mypkg` or `mypkg`) and says which one it used. If it asks, pass it: `repomap record --package src/mypkg`.
+   First it checks, without running anything, that pytest finds your tests. Then it uses the package your tests import (`src/mypkg` or `mypkg`) and says which. If they import several, pass one: `repomap record --package src/mypkg`.
 4. Change a function, then ask which tests to re-run:
    ```
    repomap impact
@@ -31,7 +31,7 @@ On a small to-do app ([taskboard](https://github.com/AndrewTaoWen/repomap/tree/m
 **Record once:**
 ```
 $ repomap record
-Using --package src/taskboard (the only package here).
+Using --package src/taskboard (the package your tests import).
 Recorded 14 tests, 35 functions, 37 call edges in 2s -> .repomap/memory.json and .repomap/graph.db
 ```
 

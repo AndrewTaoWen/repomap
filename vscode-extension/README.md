@@ -4,7 +4,7 @@
 
 ## Start (about 3 minutes)
 
-The extension shows a recording made by the repomap command line tool. Make one first:
+The extension shows a recording made by the repomap command line tool:
 
 1. Open a terminal in your project's root folder (where you run `pytest`).
 2. Turn on the virtualenv your tests use:
@@ -19,12 +19,12 @@ The extension shows a recording made by the repomap command line tool. Make one 
    ```
    repomap record
    ```
-   It finds your code folder (`src/mypkg` or `mypkg`) and says which one it used. If it asks, pass it: `repomap record --package src/mypkg`.
+   First it checks, without running anything, that pytest finds your tests. Then it uses the package your tests import (`src/mypkg` or `mypkg`) and says which. If they import several, pass one: `repomap record --package src/mypkg`.
 5. Open that folder in VS Code, or any folder above it. Lenses appear above each tested function.
 
-The extension finds `.repomap/` up to 4 folders down, and runs the `repomap` in your project's `.venv` or `venv`.
+It finds `.repomap/` up to 4 folders down, and uses your project's `.venv` or `venv` repomap.
 
-Needs VS Code 1.94+ and Python 3.12+. Cursor and VSCodium: same name on Open VSX.
+Needs VS Code 1.94+ and Python 3.12+. Also on Open VSX.
 
 ## What you get
 
@@ -37,7 +37,7 @@ Needs VS Code 1.94+ and Python 3.12+. Cursor and VSCodium: same name on Open VSX
 - **Flow panel.** One test's calls as boxes and arrows, with values. It follows your cursor.
 
   ![Flow panel stepping through one test](https://raw.githubusercontent.com/AndrewTaoWen/repomap/main/docs/demo/step5-flow-panel.jpg)
-- **Run with values.** Re-run any function with values you choose.
+- **Run with values.** Re-run a function with your own values.
 - **Refresh on save** (off by default). Re-runs only the tests that touch saved files.
 
 ## Settings
