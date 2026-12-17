@@ -1,8 +1,8 @@
 {
   "name": "repomap",
-  "displayName": "repomap-tests",
+  "displayName": "Pytest Flow Graph",
   "description": "Turn pytest runs into a call graph: see which tests run each function, and with what values.",
-  "version": "0.1.5",
+  "version": "0.1.6",
   "publisher": "repomap-tools",
   "license": "MIT",
   "icon": "media/icon.png",

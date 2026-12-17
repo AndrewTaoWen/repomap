@@ -122,8 +122,8 @@ def test_install_steps_use_the_extensions_real_marketplace_id():
     extension = json.loads((REPO / "vscode-extension" / "package.json").read_text())
     marketplace_id = f'{extension["publisher"]}.{extension["name"]}'
     assert marketplace_id == "repomap-tools.repomap"
-    # The Marketplace display name 'repomap' was taken too; the page title matches the PyPI name.
-    assert extension["displayName"] == "repomap-tests"
+    # The Marketplace display name 'repomap' was taken; Andrew picked a name that says what it does.
+    assert extension["displayName"] == "Pytest Flow Graph"
     docs = ["README.md", "ROADMAP.md", "cli/PYPI.md", "docs/releasing.md", "vscode-extension/README.md",
             ".github/workflows/release.yml"]
     wrong = [(name, found) for name in docs

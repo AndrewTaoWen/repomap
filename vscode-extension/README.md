@@ -1,4 +1,4 @@
-# repomap-tests for VS Code
+# Pytest Flow Graph (repomap for VS Code)
 
 **Turn pytest runs into a call graph. See which tests run each function, and with what values, beside your code.**
 
