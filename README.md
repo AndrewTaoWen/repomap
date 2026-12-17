@@ -24,7 +24,7 @@ A 73-second video of the steps below, in real VS Code on the to-do app that come
 
 You need Python 3.12+, VS Code 1.94+, Node.js (to build the extension) and git.
 
-1. **Set up.** Install repomap and the extension, then copy the to-do app somewhere of its own:
+1. **Set up.** From a clone of this repo, install repomap and build the extension, then copy the to-do app somewhere of its own:
    ```
    pip install "./cli[mcp]" flask pytest
    cd vscode-extension && npm install && npm run package
