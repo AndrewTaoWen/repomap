@@ -1,0 +1,175 @@
+# Publishes one repomap release: the pip package 'repomap-tests' to PyPI and the VS Code extension
+# 'andrewtaowen.repomap' to the VS Code Marketplace (and Open VSX when its token is set).
+#
+# Release: bump the version in cli/src/repomap/__init__.py, vscode-extension/package.json and
+# claude-plugin/.claude-plugin/plugin.json, merge, then push a tag 'v<version>' (for example v0.1.0).
+# Run it by hand ("Run workflow") to build and check everything without publishing anything.
+#
+# Accounts and settings this needs are listed in docs/releasing.md.
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: Check versions and tests
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - name: Read the version, and match it to the tag
+        id: version
+        run: |
+          version=$(python -c "import sys; sys.path.insert(0, 'cli/src'); import repomap; print(repomap.__version__)")
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          if [[ "$GITHUB_REF_TYPE" == "tag" && "$GITHUB_REF_NAME" != "v$version" ]]; then
+            echo "::error::The tag $GITHUB_REF_NAME doesn't match the package version $version"
+            exit 1
+          fi
+      - name: Release files agree (license, names, one version number)
+        run: |
+          pip install pytest
+          cd cli && python -m pytest -q tests/test_release_files.py
+      - name: Extension tests
+        working-directory: vscode-extension
+        run: |
+          npm ci
+          npm test
+
+  build-python:
+    name: Build the pip package
+    needs: check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Build and check
+        working-directory: cli
+        run: |
+          pip install build twine
+          python -m build --outdir ../dist
+          twine check --strict ../dist/*
+      - uses: actions/upload-artifact@v7
+        with:
+          name: python-dist
+          path: dist/
+
+  build-extension:
+    name: Build the VS Code extension
+    needs: check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - name: Package the .vsix
+        working-directory: vscode-extension
+        run: |
+          npm ci
+          npm run package
+      - uses: actions/upload-artifact@v7
+        with:
+          name: vsix
+          path: vscode-extension/*.vsix
+
+  publish-pypi:
+    name: Publish to PyPI
+    if: github.ref_type == 'tag'
+    needs: [build-python, build-extension]
+    runs-on: ubuntu-latest
+    # PyPI trusted publishing: no token is stored. The 'pypi' environment must match the publisher set up on PyPI.
+    environment:
+      name: pypi
+      url: https://pypi.org/project/repomap-tests/
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: python-dist
+          path: dist/
+      - uses: pypa/gh-action-pypi-publish@release/v1
+
+  publish-marketplace:
+    name: Publish to the VS Code Marketplace
+    if: github.ref_type == 'tag'
+    needs: [build-python, build-extension]
+    runs-on: ubuntu-latest
+    # Marketplace trusted publishing (OIDC): no token is stored when a policy for this workflow is set up on the
+    # publisher. If a VSCE_PAT secret exists it is used instead, for example for the very first publish.
+    permissions:
+      id-token: write
+    env:
+      VSCE_PAT: ${{ secrets.VSCE_PAT }}
+    steps:
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - uses: actions/download-artifact@v8
+        with:
+          name: vsix
+      - name: Publish
+        run: |
+          vsix=$(ls *.vsix)
+          if [[ -n "$VSCE_PAT" ]]; then
+            npx --yes @vscode/vsce@4.1.1 publish --packagePath "$vsix"
+          else
+            npx --yes @vscode/vsce@4.1.1 publish --oidc --packagePath "$vsix"
+          fi
+
+  publish-open-vsx:
+    name: Publish to Open VSX
+    if: github.ref_type == 'tag'
+    needs: [build-python, build-extension]
+    runs-on: ubuntu-latest
+    env:
+      OVSX_PAT: ${{ secrets.OVSX_PAT }}
+    steps:
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - uses: actions/download-artifact@v8
+        with:
+          name: vsix
+      - name: Publish (skipped when no OVSX_PAT secret is set)
+        run: |
+          if [[ -z "$OVSX_PAT" ]]; then
+            echo "::notice::No OVSX_PAT secret, so the extension wasn't published to Open VSX"
+            exit 0
+          fi
+          npx --yes ovsx@1.5.0 publish "$(ls *.vsix)"
+
+  github-release:
+    name: Attach the files to a GitHub release
+    if: github.ref_type == 'tag'
+    needs: [check, build-python, build-extension]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          path: release/
+          merge-multiple: true
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" release/* --repo "$GITHUB_REPOSITORY" \
+            --title "repomap ${{ needs.check.outputs.version }}" --generate-notes

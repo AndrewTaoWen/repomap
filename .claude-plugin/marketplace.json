@@ -1,9 +1,9 @@
 {
-  "name": "devex-lab",
+  "name": "repomap",
   "owner": {
     "name": "AndrewTaoWen"
   },
-  "description": "Developer tools from the devex lab project: repomap change impact for Python repos.",
+  "description": "repomap: change impact and test flows for Python repos.",
   "plugins": [
     {
       "name": "repomap",
