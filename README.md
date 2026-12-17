@@ -14,6 +14,44 @@ When you open code you didn't write, you can read it, but you can't see it run. 
 
 A real example, from the small Flask to-do app that comes with repomap: a test fills in the "new task" form with the title `"  Buy   milk "`. In the Flow view you follow that request call by call. The route hands the form to `read_task_form`, which calls `clean_title` with `"  Buy   milk "` and gets back `"Buy milk"`. Then the store saves the task and the page is drawn. Each box is a function, and each arrow shows the values passed in and returned.
 
+## Demo
+
+[![repomap in VS Code: hovering due_label shows the values it was called with, and the Flow panel shows the call it came from](docs/demo/repomap-demo-still.jpg)](docs/demo/repomap-demo.mp4)
+
+A 73-second video of the steps below, in real VS Code on the to-do app that comes with repomap. Click the picture to play it.
+
+### Try the same demo yourself (about 5 minutes)
+
+You need Python 3.12+, VS Code 1.94+, Node.js (to build the extension) and git.
+
+1. **Set up.** From a clone of this repo, install repomap and build the extension, then copy the to-do app somewhere of its own:
+   ```
+   pip install "./cli[mcp]" flask pytest
+   cd vscode-extension && npm install && npm run package
+   code --install-extension repomap-0.1.0.vsix
+   cd .. && cp -r cli/examples/taskboard /tmp/taskboard && cd /tmp/taskboard
+   git init -q && git add -A && git commit -qm init    # repomap reads git to see what you changed
+   ```
+2. **Record once.** repomap runs the app's tests and saves every call and value into `.repomap/`:
+   ```
+   repomap record --package src/taskboard && repomap graph update
+   ```
+3. **Open it in VS Code** with `code .` and open `src/taskboard/render.py`. Above `def due_label` you'll see lenses like "10 tests run this | show flow".
+4. **Hover `due_label`.** The popup shows the values its first recorded call got (`due = None`) and what came back (`''`).
+5. **Open the Flow panel.** Run **Repomap: Show flow** from the command palette (Ctrl+Shift+P, or Cmd+Shift+P on a Mac), or click "show flow" on the lens. Put your cursor inside `due_label` and the panel jumps to a test that called it. Press **Play** to step through that test's calls; each box is a function and each arrow carries the values passed in and returned.
+6. **Change a function and ask what it affects.** In `due_label`, change the last line to `return "tomorrow"` and save. Then in a terminal:
+   ```
+   repomap impact
+   ```
+   It lists what your edit reaches and the exact tests to run, without running anything.
+7. **See the same map in your browser.**
+   ```
+   repomap serve --open
+   ```
+   The **Change** tab shows your edit in the middle, the tests that run it on the left and the code that calls it on the right. The **Flow** tab is the same view as the VS Code panel.
+
+To undo the edit afterwards, run `git checkout -- .` in `/tmp/taskboard`.
+
 ## What you can do with it
 
 ### In VS Code
