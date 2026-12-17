@@ -191,11 +191,13 @@ def test_a_failed_collection_at_a_repo_root_points_to_the_python_project(tmp_pat
 # ---------- a recording with nothing in it ----------
 
 def test_tests_that_never_run_the_given_package_warn(tmp_path):
+    """--package other, while the tests only use mypkg: the recording is empty, and record says why."""
     make_project(tmp_path, ["mypkg", "other"], ["mypkg"])
     result = run_repomap(tmp_path, "record", "--package", "other", "--python", sys.executable, "--no-graph")
     assert "WARNING: 1 tests ran, but none of them ran code in other" in result.stderr
 
 
 def test_a_working_recording_has_no_warning(shop):
+    """A normal recording prints no warning."""
     result = run_repomap(shop, "record", "--python", sys.executable, "--no-graph")
     assert result.returncode == 0 and "WARNING" not in result.stderr
