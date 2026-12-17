@@ -64,6 +64,14 @@ def test_a_tests_path_that_doesnt_exist_stops_with_pytests_error(shop):
     assert "nope" in result.stderr and "couldn't collect" in result.stderr
 
 
+def test_tests_folder_is_the_default_even_when_other_folders_have_tests(shop):
+    """Like the repomap repo's cli/: examples/ hold their own test suites, which a bare 'pytest' would collect too."""
+    (shop / "examples").mkdir()
+    (shop / "examples" / "test_other.py").write_text("import not_a_real_module\n")
+    result = record(shop)
+    assert result.returncode == 0, result.stderr
+
+
 def test_without_tests_it_records_what_pytest_finds_and_remembers_the_folder(shop):
     (shop / "tests").rename(shop / "checks")
     result = record(shop)

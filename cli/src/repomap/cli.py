@@ -429,6 +429,8 @@ def build_graph(m):
 def record(a):
     check_can_record(a.package.rstrip("/"), a.python)
     paths = [a.tests] if isinstance(a.tests, str) else list(a.tests or [])
+    if not paths and Path("tests").is_dir():
+        paths = ["tests"]  # the usual place; elsewhere pytest's own settings (testpaths) decide
     pytest_args = getattr(a, "pytest_args", None) or []
     pytest_args = shlex.split(pytest_args) if isinstance(pytest_args, str) else list(pytest_args)
     keyword = ["-k", a.keyword] if getattr(a, "keyword", None) else []
@@ -1455,7 +1457,7 @@ def main():
     r = sub.add_parser("record")
     r.add_argument("--package", default=None)
     r.add_argument("--tests", nargs="+", default=None, metavar="PATH",
-                   help="test folders, files or node ids to run (default: the tests pytest finds here)")
+                   help="test folders, files or node ids to run (default: tests/ if there is one, else what pytest finds)")
     r.add_argument("-k", dest="keyword", metavar="EXPRESSION", help="only tests matching this pytest -k expression")
     r.add_argument("--python", default=None, help="interpreter with pytest (default: ./.venv if present, else this one)")
     r.add_argument("--steps", type=int, default=500,
