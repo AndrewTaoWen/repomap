@@ -1,3 +1,5 @@
+<img src="docs/logo/repomap.svg" width="64" height="64" alt="repomap logo: a call graph with one test's path lit up">
+
 # repomap
 
 **Install, record your tests once, then see which tests run each function and with what values.** In VS Code and in your browser. Python 3.12+.
@@ -36,7 +38,7 @@ Runs on the small to-do app in `cli/examples/taskboard`.
 ```
 pip install "./cli[mcp]" flask pytest
 cd vscode-extension && npm install && npm run package
-code --install-extension repomap-0.1.4.vsix
+code --install-extension repomap-0.1.5.vsix
 cd .. && cp -r cli/examples/taskboard /tmp/taskboard && cd /tmp/taskboard
 git init -q && git add -A && git commit -qm init
 ```
