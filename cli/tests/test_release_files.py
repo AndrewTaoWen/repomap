@@ -77,3 +77,27 @@ def test_install_steps_use_the_pypi_name():
     wrong = [(name, found) for name in docs
              for found in re.findall(r"pip install ['\"]?repomap(?![-\w])\S*", (REPO / name).read_text())]
     assert wrong == []
+
+
+def test_the_pypi_page_is_the_short_user_facing_readme():
+    """PyPI shows 'readme' from pyproject.toml; it should be the short page, not the long command reference."""
+    project = tomllib.loads((REPO / "cli" / "pyproject.toml").read_text())["project"]
+    assert project["readme"] == {"file": "PYPI.md", "content-type": "text/markdown"}
+    page = (REPO / "cli" / "PYPI.md").read_text()
+    assert 'pip install "repomap-tests[mcp]"' in page
+    assert len(page.split()) < 400
+
+
+def test_the_pypi_page_has_no_private_or_broken_links():
+    """PyPI can't follow links relative to the repository, and private artifact links don't open for anyone else."""
+    import re
+    page = (REPO / "cli" / "PYPI.md").read_text()
+    targets = re.findall(r"\]\(([^)]+)\)", page)
+    assert targets, "expected at least one link or image"
+    assert [target for target in targets if not target.startswith("https://")] == []
+    assert "claude.ai" not in page
+    assert "werkzeug" not in page.lower()
+    for target in targets:
+        prefix = "https://raw.githubusercontent.com/AndrewTaoWen/repomap/main/"
+        if target.startswith(prefix):
+            assert (REPO / target.removeprefix(prefix)).exists(), target

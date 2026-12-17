@@ -2,7 +2,7 @@
   "name": "repomap",
   "displayName": "repomap",
   "description": "Follow a test's calls with the values that moved between functions, beside your code.",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "publisher": "andrewtaowen",
   "license": "MIT",
   "repository": {

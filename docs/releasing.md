@@ -58,8 +58,8 @@ underscores are dropped, and `repo-map` already exists.
 2. Tag main and push the tag:
    ```
    git checkout main && git pull
-   git tag v0.1.0
-   git push origin v0.1.0
+   git tag v0.1.1
+   git push origin v0.1.1
    ```
 3. The workflow checks that the tag matches the version, runs the release-file and extension tests, builds the wheel,
    sdist and `.vsix`, publishes them, and attaches all three to a GitHub release.
