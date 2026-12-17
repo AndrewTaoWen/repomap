@@ -9,13 +9,17 @@ from conftest import CLI
 def private_tracer_module():
     """A copy of the tracer module of its own. When repomap records its own suite, 'import repomap_trace' would hand
     back the live tracer that is recording this very run, and these tests patch and dump it."""
-    path = CLI / "src" / "repomap" / "_plugin" / "repomap_trace.py"
-    spec = importlib.util.spec_from_file_location("repomap_trace_under_test", path)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
+    tracer_file = CLI / "src" / "repomap" / "_plugin" / "repomap_trace.py"
+
+    # Load the file under another module name, so it never shares state with a tracer that is already running.
+    spec = importlib.util.spec_from_file_location("repomap_trace_under_test", tracer_file)
+    tracer_module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(tracer_module)
+
+    return tracer_module
 
 
+# The tests below use and patch this copy, never the live tracer.
 repomap_trace = private_tracer_module()
 
 
