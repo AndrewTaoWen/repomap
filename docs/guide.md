@@ -11,7 +11,7 @@ Everything the [README](../README.md) leaves out.
    - flat layout: `mypkg`
 
    Leave it out and repomap uses the package your tests import. Not the project folder itself (`.`).
-4. **Tests.** Whatever pytest finds from this folder. repomap asks pytest first (`pytest --collect-only`, which runs nothing) and stops if pytest is missing, a test can't be imported, or there are none. Pick others with `--tests`.
+4. **Tests.** `tests/` if there is one, else whatever pytest finds. repomap asks pytest first (`pytest --collect-only`, which runs nothing) and stops if pytest is missing, a test can't be imported, or there are none. Pick others with `--tests`.
 5. **VS Code.** The extension finds `.repomap/` anywhere up to 4 folders under the folder you open, so you can open a whole repo and record in `cli/`. It runs the `repomap` in your project's `.venv` or `venv`, else the one on PATH. The settings `repomap.root` and `repomap.command` change both.
 
 Example, a repo that keeps its Python project in `cli/`:
