@@ -1,18 +1,35 @@
 # repomap
 
-**See what your code does when it runs.**
+**Install, record your tests once, then see which tests run each function and with what values.** In VS Code and in your browser. Python 3.12+.
 
-repomap watches your Python tests run once. Then, right next to your code, it shows:
+## Start on your project (about 2 minutes)
 
-- which tests run each function
-- the real values each function got and gave back
-- what a change affects, and which tests to re-run
+1. Install:
+   ```
+   pip install "repomap-tests[mcp]"
+   code --install-extension andrewtaowen.repomap
+   ```
+   Before the first release, install from a clone instead (Demo step 1).
+2. Record your tests once:
+   ```
+   cd path/to/your/project
+   repomap record --package src/mypkg
+   ```
+3. Open the project in VS Code. Lenses above each function show which tests run it.
 
-Everything stays on your computer, in a `.repomap/` folder.
+**Heads up:** recordings keep real test values, which can include secrets. Keep `.repomap/` out of git, or record with `--no-values`.
 
-## Demo
+## What you get
 
-Uses the small to-do app in `cli/examples/taskboard`.
+- **Lenses:** "10 tests run this" above each function
+- **Hover:** the values a function got and what it returned
+- **Flow panel:** step through one test, call by call, with values
+- **Impact:** `repomap impact` lists what your edit affects and the exact tests to re-run
+- **Browser view:** `repomap serve` shows the same, at http://localhost:8765
+
+## Demo (about 5 minutes)
+
+Runs on the small to-do app in `cli/examples/taskboard`.
 
 **1. Set up** (from a clone of this repo)
 
@@ -62,47 +79,30 @@ repomap serve --open
 
 ![Flow tab: clean_title got '  Buy   milk ' and returned 'Buy milk'](docs/demo/step7b-serve-flow.jpg)
 
-Undo the edit with `git checkout -- .`
-
-## Install
-
-```
-pip install "repomap-tests[mcp]"      # Python 3.12+
-code --install-extension andrewtaowen.repomap   # VS Code 1.94+ (also on Open VSX)
-
-cd path/to/your/project
-repomap record --package src/mypkg    # once
-repomap serve                         # browser view at http://localhost:8765
-repomap impact                        # what your uncommitted changes affect
-```
-
-Claude Code plugin:
-
-```
-/plugin marketplace add AndrewTaoWen/repomap
-/plugin install repomap@repomap
-```
-
-> **Heads up:** recordings keep real test values, which can include secrets. Keep `.repomap/` out of git, or record with `--no-values`.
+Done. Undo the edit with `git checkout -- .`
 
 ## Does it work?
 
-- **Picks the right tests.** On werkzeug (a popular Python web library), it found all 85 tests whose results changed across 54 real commits, running only 24% of the suite.
-- **Catches bugs cheaply.** Of 200 planted bugs, it caught all 171 that any test could catch, usually by running 6 of 1,003 tests.
-- **Limit: not a bug finder.** It shows what code does. It doesn't guess where bugs are.
-- **Limit: misses some side effects.** It follows who calls whom, not values saved and read later.
+- **Picks the right tests.** On werkzeug (a popular Python web library): found all 85 tests whose results changed across 54 real commits, running 24% of the suite.
+- **Catches bugs cheaply.** 200 planted bugs: caught all 171 that any test could catch, usually by running 6 of 1,003 tests.
+- **Not a bug finder.** It shows what code does. It doesn't guess where bugs are.
+- **Misses some side effects.** It follows who calls whom, not values saved and read later.
 
 ## Other ways to use it
 
-- **Command line:** `repomap impact`, `repomap flow run TEST`, and more. Add `--json` to any command.
-- **AI coding tools:** an MCP server and a Claude Code plugin, so agents can check impact before editing.
-- **GitHub Action:** run only the affected tests on each PR (planned).
+- **Command line:** every view is a command. Add `--json` to any of them.
+- **Claude Code plugin:** agents check impact before editing.
+  ```
+  /plugin marketplace add AndrewTaoWen/repomap
+  /plugin install repomap@repomap
+  ```
+- **GitHub Action:** re-run only the affected tests on each PR (planned).
 
 ## Now working on
 
-- Using the VS Code extension on a real project
-- JavaScript and TypeScript support
-- Publishing: pip package `repomap-tests`, VS Code extension `andrewtaowen.repomap` (see [docs/releasing.md](docs/releasing.md))
+1. Using the VS Code extension on a real project
+2. JavaScript and TypeScript support
+3. First release to PyPI and the VS Code Marketplace ([docs/releasing.md](docs/releasing.md))
 
 Full list: [ROADMAP.md](ROADMAP.md). repomap started as a side tool of [futurebench](https://github.com/AndrewTaoWen/futurebench).
 
@@ -110,11 +110,10 @@ Full list: [ROADMAP.md](ROADMAP.md). repomap started as a side tool of [futurebe
 
 ```
 vscode-extension/   the VS Code extension
-cli/                the repomap Python package and MCP server
+cli/                the Python package and MCP server
   examples/         small projects to try it on
 claude-plugin/      Claude Code plugin
-github-action/      affected-tests Action (planned)
-docs/               how the pieces fit
+docs/               how the pieces fit, how to release
 ```
 
 ## License
