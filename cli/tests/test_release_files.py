@@ -34,7 +34,7 @@ def test_the_plugin_installs_as_repomap_at_repomap():
     marketplace = json.loads((REPO / ".claude-plugin" / "marketplace.json").read_text())
     assert marketplace["name"] == "repomap"
     assert [plugin["name"] for plugin in marketplace["plugins"]] == ["repomap"]
-    assert json.loads((REPO / "vscode-extension" / "package.json").read_text())["publisher"] == "andrewtaowen"
+    assert json.loads((REPO / "vscode-extension" / "package.json").read_text())["publisher"] == "repomap-tools"
 
 
 def test_pip_installs_repomap_tests_but_the_commands_keep_the_repomap_name():
@@ -114,3 +114,18 @@ def test_the_pypi_page_examples_use_real_commands():
     help_text = subprocess.run([sys.executable, str(REPO / "cli" / "repomap.py"), "--help"],
                                capture_output=True, text=True).stdout
     assert [command for command in shown if f"repomap {command}" not in help_text] == []
+
+
+def test_install_steps_use_the_extensions_real_marketplace_id():
+    """The Marketplace ID is publisher.name; 'andrewtaowen' was taken, so the publisher is 'repomap-tools'."""
+    import re
+    extension = json.loads((REPO / "vscode-extension" / "package.json").read_text())
+    marketplace_id = f'{extension["publisher"]}.{extension["name"]}'
+    assert marketplace_id == "repomap-tools.repomap"
+    docs = ["README.md", "ROADMAP.md", "cli/PYPI.md", "docs/releasing.md", "vscode-extension/README.md",
+            ".github/workflows/release.yml"]
+    wrong = [(name, found) for name in docs
+             for found in re.findall(r"(?:code --install-extension |`)([\w-]+\.repomap)\b", (REPO / name).read_text())
+             if found != marketplace_id]
+    assert wrong == []
+    assert "andrewtaowen.repomap" not in " ".join((REPO / name).read_text() for name in docs)
