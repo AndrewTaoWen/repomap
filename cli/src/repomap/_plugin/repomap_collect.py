@@ -7,8 +7,12 @@ import sys
 
 
 def pytest_collection_finish(session):
-    imported = sorted({os.path.abspath(module.__file__) for module in list(sys.modules.values())
-                       if isinstance(getattr(module, "__file__", None), str)})
-    with open(os.environ["REPOMAP_COLLECT_OUT"], "w") as out:
-        json.dump({"tests": [item.nodeid for item in session.items], "imported": imported,
-                   "rootdir": str(session.config.rootpath)}, out)
+    # Every module loaded so far, by its file. Collecting a test file imports what it imports, so this includes the
+    # project's own package. Modules without a file (built into Python) are skipped.
+    imported_files = sorted({os.path.abspath(module.__file__) for module in list(sys.modules.values())
+                             if isinstance(getattr(module, "__file__", None), str)})
+
+    # Test ids are 'path/to/test_file.py::test_name', with the path from pytest's root folder ('rootdir').
+    with open(os.environ["REPOMAP_COLLECT_OUT"], "w") as out_file:
+        json.dump({"tests": [item.nodeid for item in session.items], "imported": imported_files,
+                   "rootdir": str(session.config.rootpath)}, out_file)

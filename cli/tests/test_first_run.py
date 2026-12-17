@@ -26,6 +26,7 @@ def shop(tmp_path):
 
 
 def record(cwd, *args):
+    """Record shopkit's package with this interpreter, without building the graph (faster)."""
     return run_repomap(cwd, "record", "--package", "src/shopkit", "--python", sys.executable, "--no-graph", *args)
 
 
@@ -42,6 +43,7 @@ def test_an_interpreter_without_pytest_stops_before_tracing_with_the_install_com
 
 
 def test_a_test_that_cant_be_imported_stops_with_pytests_error(shop):
+    """A test file that fails to import stops record before tracing, and shows pytest's own error line."""
     (shop / "tests" / "test_broken.py").write_text("import not_a_real_module\n\ndef test_x():\n    pass\n")
     result = record(shop)
     assert result.returncode != 0
@@ -51,6 +53,7 @@ def test_a_test_that_cant_be_imported_stops_with_pytests_error(shop):
 
 
 def test_a_folder_with_no_tests_stops_and_says_so(shop):
+    """An empty tests folder used to give an empty recording; now record stops and says pytest found nothing."""
     shutil.rmtree(shop / "tests")
     (shop / "tests").mkdir()
     result = record(shop)
@@ -59,6 +62,7 @@ def test_a_folder_with_no_tests_stops_and_says_so(shop):
 
 
 def test_a_tests_path_that_doesnt_exist_stops_with_pytests_error(shop):
+    """A --tests path that isn't there stops record with pytest's 'file or directory not found'."""
     result = record(shop, "--tests", "nope")
     assert result.returncode != 0
     assert "nope" in result.stderr and "couldn't collect" in result.stderr
@@ -73,8 +77,11 @@ def test_tests_folder_is_the_default_even_when_other_folders_have_tests(shop):
 
 
 def test_without_tests_it_records_what_pytest_finds_and_remembers_the_folder(shop):
+    """With no tests/ folder and no --tests, record takes what pytest finds and keeps that folder for refresh."""
     (shop / "tests").rename(shop / "checks")
+
     result = record(shop)
+
     assert result.returncode == 0, result.stderr
     assert "Recorded" in result.stdout
     import json
@@ -82,6 +89,7 @@ def test_without_tests_it_records_what_pytest_finds_and_remembers_the_folder(sho
 
 
 def test_a_test_node_id_is_collected_and_recorded(shop):
+    """A single test id (file::test) passes the check and is the only test recorded."""
     result = record(shop, "--tests", "tests/test_money.py::test_round_half_up")
     assert result.returncode == 0, result.stderr
     assert "Recorded 1 tests" in result.stdout
@@ -101,6 +109,7 @@ def make_project(root, packages, test_imports):
 
 
 def test_the_package_the_tests_import_is_used_and_named(shop):
+    """shopkit's tests import src/shopkit, so record uses it with no --package, and says which it used."""
     result = run_repomap(shop, "record", "--python", sys.executable, "--no-graph")
     assert result.returncode == 0, result.stderr
     assert "Using --package src/shopkit (the package your tests import)" in result.stderr
@@ -115,12 +124,14 @@ def test_a_flat_package_is_found_and_other_folders_with_init_are_not_picked(tmp_
 
 
 def test_a_subpackage_import_counts_for_its_top_package(tmp_path):
+    """A test that imports mypkg.inner points at the top package folder, src/mypkg."""
     make_project(tmp_path, ["src/mypkg", "src/mypkg/inner"], ["mypkg.inner"])
     result = run_repomap(tmp_path, "record", "--python", sys.executable, "--no-graph")
     assert "Using --package src/mypkg " in result.stderr
 
 
 def test_tests_that_import_two_packages_stop_and_list_both(tmp_path):
+    """Tests that import two of the project's packages: record doesn't pick, it lists both as commands."""
     make_project(tmp_path, ["alpha", "beta"], ["alpha", "beta"])
     result = run_repomap(tmp_path, "record", "--python", sys.executable)
     assert result.returncode != 0
@@ -129,6 +140,7 @@ def test_tests_that_import_two_packages_stop_and_list_both(tmp_path):
 
 
 def test_tests_that_import_no_package_from_here_say_so(tmp_path):
+    """Tests that import only the standard library: record stops and lists the package folders it sees."""
     make_project(tmp_path, ["mypkg"], ["json"])
     result = run_repomap(tmp_path, "record", "--python", sys.executable)
     assert result.returncode != 0
@@ -145,6 +157,7 @@ def test_a_package_further_down_says_where_to_cd(tmp_path):
 
 
 def test_a_missing_package_folder_lists_the_package_folders(shop):
+    """A --package that doesn't exist lists the real package folders as commands to copy."""
     result = run_repomap(shop, "record", "--package", "src/mypkg", "--python", sys.executable)
     assert result.returncode != 0
     assert "No folder at src/mypkg" in result.stderr
@@ -152,6 +165,7 @@ def test_a_missing_package_folder_lists_the_package_folders(shop):
 
 
 def test_the_project_folder_itself_is_refused(shop):
+    """--package . would trace the virtualenv and the tests as the project's code, so it is refused."""
     result = run_repomap(shop, "record", "--package", ".", "--python", sys.executable)
     assert result.returncode != 0
     assert "can't be the project folder itself" in result.stderr
@@ -159,6 +173,7 @@ def test_the_project_folder_itself_is_refused(shop):
 
 
 def test_split_project_folder_gives_the_cd_and_the_package():
+    """The 'cd X && repomap record --package Y' hint splits a nested package path into X and Y."""
     from repomap import cli
     assert cli.split_project_folder("cli/src/repomap") == ("cli", "src/repomap")
     assert cli.split_project_folder("lib/mypkg") == ("lib", "mypkg")
