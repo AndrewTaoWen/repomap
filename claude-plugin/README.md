@@ -10,15 +10,15 @@
 The plugin starts the `repomap-mcp` command, so install the package first, into any environment on your `PATH` (it doesn't need to be the project's environment):
 
 ```
-pip install "repomap[mcp] @ git+https://github.com/AndrewTaoWen/devex-lab#subdirectory=cli"
+pip install "repomap[mcp] @ git+https://github.com/AndrewTaoWen/repomap#subdirectory=cli"
 # once it is on PyPI:  pip install "repomap[mcp]"   or   pipx install "repomap[mcp]"
 ```
 
 Then, in Claude Code:
 
 ```
-/plugin marketplace add AndrewTaoWen/devex-lab
-/plugin install repomap@devex-lab
+/plugin marketplace add AndrewTaoWen/repomap
+/plugin install repomap@repomap
 ```
 
 For local development, `claude --plugin-dir claude-plugin` loads it straight from this checkout.

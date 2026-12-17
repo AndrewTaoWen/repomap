@@ -10,7 +10,7 @@ repomap remembers, from one traced run of the test suite, which lines each test 
 ## Which interface to use
 
 - **MCP tools** (preferred): if the `repomap` MCP server is connected you have tools named `impact`, `tests_for`, `callers`, `values`, `gaps`, `status`, `refresh` and `record` (your client may prefix them, e.g. `mcp__repomap__impact`). They return JSON.
-- **CLI fallback**: otherwise use the `repomap` command (`pip install "repomap[mcp]"`), or `python cli/repomap.py` inside the devex-lab repo. Add `--json` to any command for the same JSON the tools return.
+- **CLI fallback**: otherwise use the `repomap` command (`pip install "repomap[mcp]"`), or `python cli/repomap.py` inside the repomap repo. Add `--json` to any command for the same JSON the tools return.
 
 | Step | MCP tool | CLI |
 |---|---|---|

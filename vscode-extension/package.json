@@ -3,7 +3,7 @@
   "displayName": "repomap",
   "description": "Follow a test's calls with the values that moved between functions, beside your code.",
   "version": "0.1.0",
-  "publisher": "devex-lab",
+  "publisher": "andrewtaowen",
   "private": true,
   "license": "MIT",
   "engines": {
