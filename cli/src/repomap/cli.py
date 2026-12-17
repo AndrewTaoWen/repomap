@@ -165,48 +165,78 @@ def traced_pytest(m, test_args, out, plugin=None, extra_env=None):
 def collect_tests(python, test_args, pytest_args=(), package=None):
     """Ask pytest which tests it finds, without running any ('pytest --collect-only'), and which files collecting them
     imported. Stops, before any tracing, when pytest isn't installed, can't collect the tests, or finds none.
-    Returns {'tests': [test ids], 'imported': [absolute file paths], 'rootdir': ...}."""
-    # the same import path the traced run will have: the package's parent folder, or (no package yet) both layouts
-    import_path = [str(Path(package).parent)] if package else ["src", "."] if Path("src").is_dir() else ["."]
-    with tempfile.TemporaryDirectory() as folder:
-        out = Path(folder) / "collected.json"
-        env = {**os.environ, "REPOMAP_COLLECT_OUT": str(out),
+    Returns {'tests': [test ids], 'imported': [absolute file paths], 'rootdir': pytest's root folder}."""
+
+    # Give pytest the same import path the traced run will have, so a test that imports here imports there too:
+    # the package's parent folder ('src' for src/mypkg), or, with no package chosen yet, both usual layouts.
+    if package:
+        import_path = [str(Path(package).parent)]
+    elif Path("src").is_dir():
+        import_path = ["src", "."]
+    else:
+        import_path = ["."]
+
+    with tempfile.TemporaryDirectory() as scratch_folder:
+        # Our small pytest plugin ('repomap_collect') writes what pytest collected to this file.
+        collected_file = Path(scratch_folder) / "collected.json"
+        env = {**os.environ, "REPOMAP_COLLECT_OUT": str(collected_file),
                "PYTHONPATH": os.pathsep.join([*import_path, str(PLUGIN), os.environ.get("PYTHONPATH", "")])}
-        cmd = [python, "-m", "pytest", "--collect-only", "-q", "-p", "no:cacheprovider", "-p", "no:randomly",
-               "-o", "addopts=", "-p", "repomap_collect", *pytest_args, *test_args]
-        found = subprocess.run(cmd, env=env, capture_output=True, text=True)
-        output = found.stdout + found.stderr
-        if "No module named pytest" in output:
+
+        # The same flags as the traced run, plus '--collect-only': pytest finds and imports the tests, runs none.
+        command = [python, "-m", "pytest", "--collect-only", "-q", "-p", "no:cacheprovider", "-p", "no:randomly",
+                   "-o", "addopts=", "-p", "repomap_collect", *pytest_args, *test_args]
+        collection = subprocess.run(command, env=env, capture_output=True, text=True)
+        pytest_output = collection.stdout + collection.stderr
+
+        # 1. pytest isn't installed in the interpreter that runs the tests.
+        if "No module named pytest" in pytest_output:
             sys.exit(f"pytest isn't installed in {python}, which runs your tests. Install it there:\n"
                      f"  {shlex.quote(python)} -m pip install pytest\n"
                      "Or point --python at the interpreter your tests use (default: ./.venv or ./venv if there is "
                      "one, else the Python repomap is installed in).")
-        collected = json.loads(out.read_text()) if out.exists() else None
-    args = " ".join(map(shlex.quote, test_args))
-    where = args or "this folder"
-    if collected is None or found.returncode not in (0, 5):
-        errors = [line for line in output.splitlines() if line.startswith(("E  ", "ERROR", "INTERNALERROR"))]
+
+        collected = json.loads(collected_file.read_text()) if collected_file.exists() else None
+
+    # How to name the tests in messages, and how to repeat the collection by hand.
+    test_args_text = " ".join(map(shlex.quote, test_args))
+    where = test_args_text or "this folder"
+
+    # 2. pytest ran but couldn't collect the tests: an import error, a missing path, a bad option.
+    #    (Exit code 5 only means 'no tests', handled next.)
+    if collected is None or collection.returncode not in (0, 5):
+        error_lines = [line for line in pytest_output.splitlines()
+                       if line.startswith(("E  ", "ERROR", "INTERNALERROR"))]
+        shown = (error_lines or pytest_output.splitlines())[-12:]
         sys.exit(f"pytest couldn't collect the tests in {where}, so nothing was recorded:\n"
-                 + "\n".join(f"  {line}" for line in (errors or output.splitlines())[-12:])
-                 + f"\nSee the whole error: {shlex.quote(python)} -m pytest --collect-only -q {args}".rstrip()
+                 + "\n".join(f"  {line}" for line in shown)
+                 + f"\nSee the whole error: {shlex.quote(python)} -m pytest --collect-only -q {test_args_text}".rstrip()
                  + wrong_folder_hint(package))
+
+    # 3. pytest found nothing to run.
     if not collected["tests"]:
         sys.exit(f"pytest found no tests in {where} (from {collected['rootdir']}). Run repomap from your project's "
                  "root folder (where you run pytest), or pass --tests." + wrong_folder_hint(package))
+
     return collected
 
 
 def test_roots(collected):
     """The top folders (or files) the collected tests live in, from this folder: ['tests'] for tests/unit/test_a.py
     and tests/test_b.py."""
+    this_folder = Path.cwd().resolve()
     roots = set()
-    for test in collected["tests"]:
-        file = (Path(collected["rootdir"]) / test.split("::", 1)[0]).resolve()
+
+    for test_id in collected["tests"]:
+        # A test id is 'path/to/test_file.py::test_name', with the path from pytest's root folder.
+        test_file = (Path(collected["rootdir"]) / test_id.split("::", 1)[0]).resolve()
+
         try:
-            parts = file.relative_to(Path.cwd().resolve()).parts
-        except ValueError:  # outside this folder: keep it as pytest named it
-            parts = (str(file),)
-        roots.add(parts[0])
+            path_parts = test_file.relative_to(this_folder).parts
+        except ValueError:  # outside this folder: keep the whole path
+            path_parts = (str(test_file),)
+
+        roots.add(path_parts[0])
+
     return sorted(roots)
 
 
@@ -401,6 +431,7 @@ def save_calls(calls):
     callstore.save(CALLS, calls)
 
 
+# Folder names whose files are never the project's own package.
 NOT_CODE = {"node_modules", "site-packages", "__pycache__", "build", "dist", "venv", "env"}
 
 
@@ -413,44 +444,64 @@ def packages_the_tests_import(collected):
     """The package folders in this project that collecting the tests imported, most-imported first, as relative
     paths ('src/mypkg'). Not a guess from folder names: these are the files pytest loaded. Test files, conftest.py,
     test packages and anything in a virtualenv are left out."""
-    here = Path.cwd().resolve()
-    test_files = {(Path(collected["rootdir"]) / test.split("::", 1)[0]).resolve() for test in collected["tests"]}
-    counts = defaultdict(int)
-    for name in collected["imported"]:
-        file = Path(name).resolve()
+    this_folder = Path.cwd().resolve()
+    test_files = {(Path(collected["rootdir"]) / test_id.split("::", 1)[0]).resolve()
+                  for test_id in collected["tests"]}
+    files_per_package = defaultdict(int)
+
+    for imported in collected["imported"]:
+        file = Path(imported).resolve()
+
+        # Only files inside this project: not the standard library or installed packages.
         try:
-            relative = file.relative_to(here)
+            relative = file.relative_to(this_folder)
         except ValueError:
-            continue  # outside the project: the standard library, installed packages
-        folders = [here.joinpath(*relative.parts[:i]) for i in range(1, len(relative.parts))]
-        if file in test_files or file.name == "conftest.py" or any(map(is_not_project_code, folders)):
             continue
-        top = file.parent
-        if not (top / "__init__.py").exists():
-            continue  # a loose module, not a package folder
-        while top.parent != here and (top.parent / "__init__.py").exists():
-            top = top.parent
-        if any(test.is_relative_to(top) for test in test_files):
-            continue  # a test package (tests/ with an __init__.py)
-        counts[top.relative_to(here).as_posix()] += 1
-    return sorted(counts, key=lambda package: (-counts[package], package))
+
+        # Not the tests themselves, and nothing inside a virtualenv, build or hidden folder.
+        folders_on_the_way = [this_folder.joinpath(*relative.parts[:depth]) for depth in range(1, len(relative.parts))]
+        if file in test_files or file.name == "conftest.py" or any(map(is_not_project_code, folders_on_the_way)):
+            continue
+
+        # A loose module (no __init__.py beside it) is not a package folder --package could take.
+        package_folder = file.parent
+        if not (package_folder / "__init__.py").exists():
+            continue
+
+        # Climb to the top package: src/mypkg/sub/x.py counts for src/mypkg.
+        while package_folder.parent != this_folder and (package_folder.parent / "__init__.py").exists():
+            package_folder = package_folder.parent
+
+        # A tests/ folder with an __init__.py is a package too, but it holds the tests, not the code.
+        if any(test_file.is_relative_to(package_folder) for test_file in test_files):
+            continue
+
+        files_per_package[package_folder.relative_to(this_folder).as_posix()] += 1
+
+    return sorted(files_per_package, key=lambda package: (-files_per_package[package], package))
 
 
 def package_folders_here(root=Path(".")):
     """Folders that hold a package (an __init__.py), for the messages: src/<pkg>, else top-level folders; when this
     folder has none, the ones a folder or two down (a repo that keeps its Python project in cli/, say)."""
+
     def packages_in(folder):
         if not folder.is_dir():
             return []
         return sorted(child.relative_to(root).as_posix() for child in folder.iterdir()
                       if child.is_dir() and not is_not_project_code(child) and child.name not in ("tests", "test")
                       and (child / "__init__.py").exists())
-    here = packages_in(root / "src") or packages_in(root)
-    if here:
-        return here, []
-    deeper = [p for sub in sorted(c for c in root.iterdir() if c.is_dir() and not is_not_project_code(c))
-              for p in packages_in(sub / "src") + packages_in(sub)]
-    return [], deeper
+
+    # src layout first, then flat layout.
+    packages_here = packages_in(root / "src") or packages_in(root)
+    if packages_here:
+        return packages_here, []
+
+    # None here: look one folder down, in both layouts (cli/src/repomap, lib/mypkg).
+    subfolders = sorted(child for child in root.iterdir() if child.is_dir() and not is_not_project_code(child))
+    packages_deeper = [package for subfolder in subfolders
+                       for package in packages_in(subfolder / "src") + packages_in(subfolder)]
+    return [], packages_deeper
 
 
 def split_project_folder(path):
@@ -464,39 +515,49 @@ def split_project_folder(path):
 
 def what_package_means():
     """What --package takes, with this folder's package folders as ready-to-run commands."""
-    here, deeper = package_folders_here()
+    packages_here, packages_deeper = package_folders_here()
+
     lines = ["--package takes the folder that holds your code: the one with __init__.py, for example",
              "  src/mypkg   (src layout)", "  mypkg       (flat layout)"]
-    if here:
-        lines += ["Package folders here:", *(f"  repomap record --package {p}" for p in here[:5])]
-    elif deeper:
+
+    if packages_here:
+        lines += ["Package folders here:", *(f"  repomap record --package {package}" for package in packages_here[:5])]
+    elif packages_deeper:
         lines += ["This folder has no package; these are further down. Run repomap from their project folder "
                   "(the one you run pytest from):",
                   *(f"  cd {project} && repomap record --package {package}"
-                    for project, package in map(split_project_folder, deeper[:5]))]
+                    for project, package in map(split_project_folder, packages_deeper[:5]))]
+
     return "\n".join(lines)
 
 
 def wrong_folder_hint(package):
     """When no --package was given and this folder has no package but one further down does, the likely cause of a
     failed collection: repomap was run from the repo's root instead of its Python project's folder."""
-    here, deeper = package_folders_here()
-    if package or here or not deeper:
+    packages_here, packages_deeper = package_folders_here()
+    if package or packages_here or not packages_deeper:
         return ""
+
     return "\n\nThis folder has no package of its own. Did you mean to run repomap from its Python project?\n" + \
         "\n".join(f"  cd {project} && repomap record --package {name}"
-                   for project, name in map(split_project_folder, deeper[:5]))
+                   for project, name in map(split_project_folder, packages_deeper[:5]))
 
 
 def choose_package(collected):
     """The package the tests import, said out loud. Stops with the choices when they import none or several."""
-    imported = packages_the_tests_import(collected)
-    if len(imported) == 1:
-        print(f"Using --package {imported[0]} (the package your tests import).", file=sys.stderr)
-        return imported[0]
-    if imported:
+    imported_packages = packages_the_tests_import(collected)
+
+    # Exactly one: use it, and say so (on stderr, so --json output stays clean).
+    if len(imported_packages) == 1:
+        print(f"Using --package {imported_packages[0]} (the package your tests import).", file=sys.stderr)
+        return imported_packages[0]
+
+    # Several: the person picks.
+    if imported_packages:
         sys.exit("Your tests import more than one package from this folder. Pick one:\n" +
-                 "\n".join(f"  repomap record --package {p}" for p in imported[:5]))
+                 "\n".join(f"  repomap record --package {package}" for package in imported_packages[:5]))
+
+    # None: the tests import the package only inside test functions, or from somewhere else (an installed copy).
     sys.exit("Your tests don't import a package from this folder (at least not when pytest collects them). "
              "Pass --package.\n" + what_package_means())
 
@@ -506,6 +567,7 @@ def check_package(package):
     the tests as if they were the project's code)."""
     if not Path(package).is_dir():
         sys.exit(f"No folder at {package}.\n" + what_package_means())
+
     if Path(package).resolve() == Path.cwd().resolve():
         sys.exit("--package can't be the project folder itself: that would trace your virtualenv and tests as if "
                  "they were your code.\n" + what_package_means())
@@ -535,22 +597,34 @@ def build_graph(m):
 
 def record(a):
     check_python(a.python)
+
+    # A package given on the command line is checked now; otherwise it comes from what the tests import (below).
     package = (a.package or "").rstrip("/") or None
     if package:
         check_package(package)
+
+    # Which tests: the ones asked for, else tests/ when there is one, else whatever pytest's own settings find.
     paths = [a.tests] if isinstance(a.tests, str) else list(a.tests or [])
     if not paths and Path("tests").is_dir():
-        paths = ["tests"]  # the usual place; elsewhere pytest's own settings (testpaths) decide
+        paths = ["tests"]
+
+    # Before tracing anything, ask pytest which tests it finds. This stops right away, with pytest's own error,
+    # when pytest is missing, the tests can't be imported, or there are none.
     pytest_args = getattr(a, "pytest_args", None) or []
     pytest_args = shlex.split(pytest_args) if isinstance(pytest_args, str) else list(pytest_args)
     keyword = ["-k", a.keyword] if getattr(a, "keyword", None) else []
     collected = collect_tests(a.python, [*paths, *keyword], pytest_args, package)
-    if not paths:  # pytest found them by its own settings: keep where they are, so refresh runs the same tests
+
+    # pytest found the tests by its own settings: remember their folders, so refresh runs the same tests.
+    if not paths:
         paths = test_roots(collected)
+
+    # No --package: use the package the tests imported while pytest collected them.
     if not package:
         package = choose_package(collected)
         check_package(package)
     a.package = package
+
     m = dict(package=a.package.rstrip("/"), tests=paths[0] if len(paths) == 1 else paths, python=a.python,
              commit=worktree_snapshot(),
              trace_opts=dict(steps=getattr(a, "steps", 500), values=not getattr(a, "no_values", False),
@@ -601,16 +675,19 @@ def record(a):
         print(f"Recorded {res['tests']} tests, {res['functions']} functions, {res['edges']} call edges "
               f"in {res['seconds']:.0f}s -> {MEM}" + (" and .repomap/graph.db" if "graph" in res else ""))
         print_compiled(compiled_files(m))
+
+    # Each recorded test keeps the line sets it ran in the package. If no test has any, the recording is empty.
     if not any(info.get("sets") for info in raw["tests"].values()):
-        print(no_package_code_warning(m, res["tests"]), file=sys.stderr)
+        print(no_package_code_warning(m["package"], res["tests"]), file=sys.stderr)
+
     return res
 
 
-def no_package_code_warning(m, tests_recorded):
+def no_package_code_warning(package, tests_recorded):
     """The tests ran but none of them ran a line of the package: the recording is empty, most likely because
     --package names another folder than the code the tests import."""
-    return (f"\nWARNING: {tests_recorded} tests ran, but none of them ran code in {m['package']}. Lenses, impact and "
-            f"flow will show nothing.\nIs {m['package']} the folder with the code your tests import? Leave "
+    return (f"\nWARNING: {tests_recorded} tests ran, but none of them ran code in {package}. Lenses, impact and "
+            f"flow will show nothing.\nIs {package} the folder with the code your tests import? Leave "
             "--package out and repomap uses the package the tests import.")
 
 
