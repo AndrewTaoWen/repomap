@@ -35,3 +35,25 @@ def test_the_plugin_installs_as_repomap_at_repomap():
     assert marketplace["name"] == "repomap"
     assert [plugin["name"] for plugin in marketplace["plugins"]] == ["repomap"]
     assert json.loads((REPO / "vscode-extension" / "package.json").read_text())["publisher"] == "andrewtaowen"
+
+
+def test_pip_installs_repomap_tests_but_the_commands_keep_the_repomap_name():
+    """'repomap' is too close to the 'repo-map' project for PyPI, so only the pip name differs."""
+    project = tomllib.loads((REPO / "cli" / "pyproject.toml").read_text())["project"]
+    assert project["name"] == "repomap-tests"
+    assert set(project["scripts"]) == {"repomap", "repomap-mcp"}
+    assert (REPO / "cli" / "src" / "repomap" / "__init__.py").exists()
+
+
+def test_the_three_pieces_release_with_one_version_number():
+    package_version = (REPO / "cli" / "src" / "repomap" / "__init__.py").read_text().split('__version__ = "')[1].split('"')[0]
+    extension = json.loads((REPO / "vscode-extension" / "package.json").read_text())
+    plugin = json.loads((REPO / "claude-plugin" / ".claude-plugin" / "plugin.json").read_text())
+    assert extension["version"] == package_version
+    assert plugin["version"] == package_version
+
+
+def test_the_extension_names_its_repository_for_the_marketplace_page():
+    extension = json.loads((REPO / "vscode-extension" / "package.json").read_text())
+    assert extension["repository"]["url"] == "https://github.com/AndrewTaoWen/repomap.git"
+    assert "private" not in extension

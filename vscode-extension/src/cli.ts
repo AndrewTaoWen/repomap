@@ -90,7 +90,7 @@ function runRepomap<T>(command: string, cwd: string, rest: string[], exec: Exec)
       if (error) {
         const missing = (error as NodeJS.ErrnoException).code === "ENOENT";
         reject(new Error(missing
-          ? `Couldn't find '${program}'. Install repomap (pip install repomap) or set 'repomap.command'.`
+          ? `Couldn't find '${program}'. Install repomap (pip install repomap-tests) or set 'repomap.command'.`
           : (stderr || error.message).trim()));
         return;
       }

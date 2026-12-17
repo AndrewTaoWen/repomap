@@ -1,3 +1,0 @@
-[console_scripts]
-repomap = repomap.cli:main
-repomap-mcp = repomap.mcp_server:main

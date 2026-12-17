@@ -3,20 +3,24 @@ requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "repomap"
+name = "repomap-tests"
 dynamic = ["version"]
 description = "Remember what your test suite runs, then ask what a change will touch and which tests to run, without running anything."
 readme = "README.md"
 requires-python = ">=3.12"
 license = "MIT"
 license-files = ["LICENSE"]
+authors = [{ name = "AndrewTaoWen" }]
 keywords = ["testing", "pytest", "test-selection", "change-impact", "mcp", "ai-agents"]
 classifiers = [
     "Development Status :: 3 - Alpha",
     "Framework :: Pytest",
+    "Environment :: Console",
     "Intended Audience :: Developers",
+    "Operating System :: OS Independent",
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3 :: Only",
     "Topic :: Software Development :: Testing",
 ]
 dependencies = []
@@ -29,7 +33,10 @@ repomap = "repomap.cli:main"
 repomap-mcp = "repomap.mcp_server:main"
 
 [project.urls]
-Homepage = "https://github.com/AndrewTaoWen/repomap/tree/main/cli"
+Homepage = "https://github.com/AndrewTaoWen/repomap"
+Documentation = "https://github.com/AndrewTaoWen/repomap/tree/main/cli#readme"
+Issues = "https://github.com/AndrewTaoWen/repomap/issues"
+Source = "https://github.com/AndrewTaoWen/repomap"
 
 [tool.setuptools.dynamic]
 version = { attr = "repomap.__version__" }
