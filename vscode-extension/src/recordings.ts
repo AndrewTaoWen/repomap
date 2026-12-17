@@ -8,45 +8,59 @@ import * as path from "path";
 /** How many folders down from the open folder a recording is looked for. */
 export const SEARCH_DEPTH = 4;
 
+// Folder names never searched, and the virtualenv folder names a project's own 'repomap' is looked for in.
 const SKIPPED = new Set(["node_modules", "site-packages", "__pycache__", "venv", "env", "build", "dist"]);
 const VIRTUALENVS = [".venv", "venv", ".env", "env"];
 
-function isSkipped(folder: string, name: string): boolean {
-  return name.startsWith(".") || SKIPPED.has(name) || fs.existsSync(path.join(folder, name, "pyvenv.cfg"));
+/** Hidden folders, virtualenvs (any folder with a pyvenv.cfg), builds and node_modules hold no recording of ours. */
+function isSkipped(parent: string, name: string): boolean {
+  return name.startsWith(".") || SKIPPED.has(name) || fs.existsSync(path.join(parent, name, "pyvenv.cfg"));
 }
 
 /** Folders under top (top included) that hold a recording, shallowest first. Hidden folders, virtualenvs and
  *  node_modules are not searched. */
 export function findRecordings(top: string, depth: number = SEARCH_DEPTH): string[] {
   const found: string[] = [];
-  let level = [top];
-  for (let d = 0; d <= depth && level.length; d++) {
-    const next: string[] = [];
-    for (const folder of level) {
+
+  // Walk one level at a time, so shallower recordings come first in the list.
+  let currentLevel = [top];
+  for (let level = 0; level <= depth && currentLevel.length; level++) {
+    const nextLevel: string[] = [];
+
+    for (const folder of currentLevel) {
       if (fs.existsSync(path.join(folder, ".repomap", "graph.db"))) found.push(folder);
+
       let entries: fs.Dirent[] = [];
       try {
         entries = fs.readdirSync(folder, { withFileTypes: true });
       } catch {
-        continue;  // unreadable: skip it
+        continue;  // a folder we can't read: skip it
       }
+
       for (const entry of entries) {
-        if (entry.isDirectory() && !isSkipped(folder, entry.name)) next.push(path.join(folder, entry.name));
+        if (entry.isDirectory() && !isSkipped(folder, entry.name)) nextLevel.push(path.join(folder, entry.name));
       }
     }
-    level = next.sort();
+
+    currentLevel = nextLevel.sort();
   }
+
   return found;
 }
 
 /** The recording for a file: the deepest recording folder that holds it, else (a file outside all of them, or no
  *  file) the shallowest recording. */
 export function pickRecording(recordings: string[], file?: string): string | undefined {
+  // The recordings whose folder holds the file. 'path.relative' is '..'-free only for a folder above the file, so
+  // 'cli2/x.py' isn't taken as inside 'cli'.
   const holding = file ? recordings.filter(root => {
-    const rel = path.relative(root, file);
-    return rel && !rel.startsWith("..") && !path.isAbsolute(rel);
+    const relative = path.relative(root, file);
+    return relative && !relative.startsWith("..") && !path.isAbsolute(relative);
   }) : [];
-  if (holding.length) return holding.reduce((a, b) => (b.length > a.length ? b : a));
+
+  // The deepest of them is the closest: a recording in cli/ wins over one at the repo's root for cli/src/x.py.
+  if (holding.length) return holding.reduce((closest, root) => (root.length > closest.length ? root : closest));
+
   return recordings[0];
 }
 
@@ -55,15 +69,22 @@ export function pickRecording(recordings: string[], file?: string): string | und
  *  in the project's venv works without setup; else plain 'repomap' from PATH. */
 export function commandFor(setting: string, root: string, top?: string): string {
   if (setting && setting.trim() !== "repomap") return setting;
+
   const windows = process.platform === "win32";
+
+  // From the recording's folder up to the open folder: the first virtualenv with repomap in it wins.
   for (let folder = root; ; folder = path.dirname(folder)) {
     for (const venv of VIRTUALENVS) {
-      const exe = windows ? path.join(folder, venv, "Scripts", "repomap.exe") : path.join(folder, venv, "bin", "repomap");
-      if (fs.existsSync(exe)) return exe.includes(" ") ? `"${exe}"` : exe;
+      const executable = windows ? path.join(folder, venv, "Scripts", "repomap.exe") : path.join(folder, venv, "bin", "repomap");
+      // Quoted when the path has a space, so 'splitCommand' keeps it in one piece.
+      if (fs.existsSync(executable)) return executable.includes(" ") ? `"${executable}"` : executable;
     }
-    const stop = !top || path.relative(top, folder) === "" || path.dirname(folder) === folder ||
-      path.relative(top, folder).startsWith("..");
-    if (stop) break;
+
+    // Stop at the open folder (never look above it), or at the top of the disk.
+    const atOpenFolder = !top || path.relative(top, folder) === "" || path.relative(top, folder).startsWith("..");
+    const atDiskTop = path.dirname(folder) === folder;
+    if (atOpenFolder || atDiskTop) break;
   }
+
   return "repomap";
 }

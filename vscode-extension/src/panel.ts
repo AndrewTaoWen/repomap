@@ -168,13 +168,16 @@ export class FlowPanel implements vscode.WebviewViewProvider {
     return this.runs.get(test);
   }
 
+  /** The recorded functions of one recording, read once (a workspace can hold several recordings). */
   recordedFunctions(root: string): Promise<RecordedFunction[]> {
     let functions = this.functions.get(root);
+
     if (!functions) {
       functions = runFlow<RecordedFunction[]>(repomapCommand(root), root, "functions");
-      functions.catch(() => this.functions.delete(root));  // try again next time
+      functions.catch(() => this.functions.delete(root));  // a failed read is tried again next time
       this.functions.set(root, functions);
     }
+
     return functions;
   }
 
@@ -182,12 +185,14 @@ export class FlowPanel implements vscode.WebviewViewProvider {
    *  a file of another recording), the panel switches to it. */
   private root(file?: string): string | undefined {
     const root = this.findRoot(file);
+
+    // Another recording than the one on screen: forget the old one's runs and have the page load the new one.
     if (root && this.shown && root !== this.shown) {
-      this.shown = root;
       this.runs.clear();
       this.following = undefined;
       this.view?.webview.postMessage({ type: "reload" });
     }
+
     this.shown = root ?? this.shown;
     return root;
   }
