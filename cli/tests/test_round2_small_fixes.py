@@ -70,7 +70,7 @@ def test_record_builds_the_code_graph(tests_in_test_folder):
 def test_a_missing_package_folder_stops_with_a_message(tmp_path):
     """A --package that doesn't exist used to record 0 tests silently."""
     result = run_repomap(tmp_path, "record", "--package", "nope", "--python", sys.executable, check=False)
-    assert result.returncode != 0 and "No package folder at nope" in result.stderr
+    assert result.returncode != 0 and "No folder at nope" in result.stderr
 
 
 def test_an_old_python_stops_with_a_message(tmp_path):

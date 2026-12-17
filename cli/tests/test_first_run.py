@@ -77,3 +77,89 @@ def test_a_test_node_id_is_collected_and_recorded(shop):
     result = record(shop, "--tests", "tests/test_money.py::test_round_half_up")
     assert result.returncode == 0, result.stderr
     assert "Recorded 1 tests" in result.stdout
+
+
+# ---------- which package: the one the tests import ----------
+
+def make_project(root, packages, test_imports):
+    """A small project: an empty package in each folder of packages, and one passing test that imports test_imports."""
+    for folder in packages:
+        (root / folder).mkdir(parents=True)
+        (root / folder / "__init__.py").write_text("def answer():\n    return 42\n")
+    (root / "tests").mkdir()
+    imports = "".join(f"import {name}\n" for name in test_imports)
+    (root / "tests" / "test_it.py").write_text(imports + "\ndef test_it():\n    assert True\n")
+    return root
+
+
+def test_the_package_the_tests_import_is_used_and_named(shop):
+    result = run_repomap(shop, "record", "--python", sys.executable, "--no-graph")
+    assert result.returncode == 0, result.stderr
+    assert "Using --package src/shopkit (the package your tests import)" in result.stderr
+
+
+def test_a_flat_package_is_found_and_other_folders_with_init_are_not_picked(tmp_path):
+    """scripts/ has an __init__.py too, but the tests never import it, so it isn't a candidate."""
+    make_project(tmp_path, ["mypkg", "scripts"], ["mypkg"])
+    result = run_repomap(tmp_path, "record", "--python", sys.executable, "--no-graph")
+    assert result.returncode == 0, result.stderr
+    assert "Using --package mypkg" in result.stderr
+
+
+def test_a_subpackage_import_counts_for_its_top_package(tmp_path):
+    make_project(tmp_path, ["src/mypkg", "src/mypkg/inner"], ["mypkg.inner"])
+    result = run_repomap(tmp_path, "record", "--python", sys.executable, "--no-graph")
+    assert "Using --package src/mypkg " in result.stderr
+
+
+def test_tests_that_import_two_packages_stop_and_list_both(tmp_path):
+    make_project(tmp_path, ["alpha", "beta"], ["alpha", "beta"])
+    result = run_repomap(tmp_path, "record", "--python", sys.executable)
+    assert result.returncode != 0
+    assert "more than one package" in result.stderr
+    assert "repomap record --package alpha" in result.stderr and "repomap record --package beta" in result.stderr
+
+
+def test_tests_that_import_no_package_from_here_say_so(tmp_path):
+    make_project(tmp_path, ["mypkg"], ["json"])
+    result = run_repomap(tmp_path, "record", "--python", sys.executable)
+    assert result.returncode != 0
+    assert "don't import a package from this folder" in result.stderr
+    assert "repomap record --package mypkg" in result.stderr
+
+
+def test_a_package_further_down_says_where_to_cd(tmp_path):
+    """Andrew's case: the repomap repo keeps its Python project in cli/, so the root's tests import nothing there."""
+    make_project(tmp_path, ["cli/src/repomap"], ["json"])
+    result = run_repomap(tmp_path, "record", "--python", sys.executable)
+    assert result.returncode != 0
+    assert "cd cli && repomap record --package src/repomap" in result.stderr
+
+
+def test_a_missing_package_folder_lists_the_package_folders(shop):
+    result = run_repomap(shop, "record", "--package", "src/mypkg", "--python", sys.executable)
+    assert result.returncode != 0
+    assert "No folder at src/mypkg" in result.stderr
+    assert "repomap record --package src/shopkit" in result.stderr
+
+
+def test_the_project_folder_itself_is_refused(shop):
+    result = run_repomap(shop, "record", "--package", ".", "--python", sys.executable)
+    assert result.returncode != 0
+    assert "can't be the project folder itself" in result.stderr
+    assert not (shop / ".repomap").exists()
+
+
+def test_split_project_folder_gives_the_cd_and_the_package():
+    from repomap import cli
+    assert cli.split_project_folder("cli/src/repomap") == ("cli", "src/repomap")
+    assert cli.split_project_folder("lib/mypkg") == ("lib", "mypkg")
+
+
+def test_a_failed_collection_at_a_repo_root_points_to_the_python_project(tmp_path):
+    """Andrew's 'repomap record --package .' at the repomap root: the root's tests can't be imported there."""
+    make_project(tmp_path, ["cli/src/repomap"], ["not_a_real_module"])
+    result = run_repomap(tmp_path, "record", "--python", sys.executable)
+    assert result.returncode != 0
+    assert "not_a_real_module" in result.stderr
+    assert "cd cli && repomap record --package src/repomap" in result.stderr
