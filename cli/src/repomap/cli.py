@@ -599,7 +599,17 @@ def record(a):
         print(f"Recorded {res['tests']} tests, {res['functions']} functions, {res['edges']} call edges "
               f"in {res['seconds']:.0f}s -> {MEM}" + (" and .repomap/graph.db" if "graph" in res else ""))
         print_compiled(compiled_files(m))
+    if not any(info.get("sets") for info in raw["tests"].values()):
+        print(no_package_code_warning(m, res["tests"]), file=sys.stderr)
     return res
+
+
+def no_package_code_warning(m, tests_recorded):
+    """The tests ran but none of them ran a line of the package: the recording is empty, most likely because
+    --package names another folder than the code the tests import."""
+    return (f"\nWARNING: {tests_recorded} tests ran, but none of them ran code in {m['package']}. Lenses, impact and "
+            f"flow will show nothing.\nIs {m['package']} the folder with the code your tests import? Leave "
+            "--package out and repomap uses the package the tests import.")
 
 
 # ---------- working out what changed ----------
