@@ -162,6 +162,53 @@ def traced_pytest(m, test_args, out, plugin=None, extra_env=None):
     return cmd, env
 
 
+def collect_tests(python, test_args, pytest_args=(), package=None):
+    """Ask pytest which tests it finds, without running any ('pytest --collect-only'), and which files collecting them
+    imported. Stops, before any tracing, when pytest isn't installed, can't collect the tests, or finds none.
+    Returns {'tests': [test ids], 'imported': [absolute file paths], 'rootdir': ...}."""
+    # the same import path the traced run will have: the package's parent folder, or (no package yet) both layouts
+    import_path = [str(Path(package).parent)] if package else ["src", "."] if Path("src").is_dir() else ["."]
+    with tempfile.TemporaryDirectory() as folder:
+        out = Path(folder) / "collected.json"
+        env = {**os.environ, "REPOMAP_COLLECT_OUT": str(out),
+               "PYTHONPATH": os.pathsep.join([*import_path, str(PLUGIN), os.environ.get("PYTHONPATH", "")])}
+        cmd = [python, "-m", "pytest", "--collect-only", "-q", "-p", "no:cacheprovider", "-p", "no:randomly",
+               "-o", "addopts=", "-p", "repomap_collect", *pytest_args, *test_args]
+        found = subprocess.run(cmd, env=env, capture_output=True, text=True)
+        output = found.stdout + found.stderr
+        if "No module named pytest" in output:
+            sys.exit(f"pytest isn't installed in {python}, which runs your tests. Install it there:\n"
+                     f"  {shlex.quote(python)} -m pip install pytest\n"
+                     "Or point --python at the interpreter your tests use (default: ./.venv or ./venv if there is "
+                     "one, else the Python repomap is installed in).")
+        collected = json.loads(out.read_text()) if out.exists() else None
+    args = " ".join(map(shlex.quote, test_args))
+    where = args or "this folder"
+    if collected is None or found.returncode not in (0, 5):
+        errors = [line for line in output.splitlines() if line.startswith(("E  ", "ERROR", "INTERNALERROR"))]
+        sys.exit(f"pytest couldn't collect the tests in {where}, so nothing was recorded:\n"
+                 + "\n".join(f"  {line}" for line in (errors or output.splitlines())[-12:])
+                 + f"\nSee the whole error: {shlex.quote(python)} -m pytest --collect-only -q {args}".rstrip())
+    if not collected["tests"]:
+        sys.exit(f"pytest found no tests in {where} (from {collected['rootdir']}). Run repomap from your project's "
+                 "root folder (where you run pytest), or pass --tests.")
+    return collected
+
+
+def test_roots(collected):
+    """The top folders (or files) the collected tests live in, from this folder: ['tests'] for tests/unit/test_a.py
+    and tests/test_b.py."""
+    roots = set()
+    for test in collected["tests"]:
+        file = (Path(collected["rootdir"]) / test.split("::", 1)[0]).resolve()
+        try:
+            parts = file.relative_to(Path.cwd().resolve()).parts
+        except ValueError:  # outside this folder: keep it as pytest named it
+            parts = (str(file),)
+        roots.add(parts[0])
+    return sorted(roots)
+
+
 PROGRESS_EVERY_SECONDS = 30  # how often a progress line is printed when stderr is not a terminal
 
 
@@ -381,7 +428,13 @@ def build_graph(m):
 
 def record(a):
     check_can_record(a.package.rstrip("/"), a.python)
-    paths = [a.tests] if isinstance(a.tests, str) else list(a.tests)
+    paths = [a.tests] if isinstance(a.tests, str) else list(a.tests or [])
+    pytest_args = getattr(a, "pytest_args", None) or []
+    pytest_args = shlex.split(pytest_args) if isinstance(pytest_args, str) else list(pytest_args)
+    keyword = ["-k", a.keyword] if getattr(a, "keyword", None) else []
+    collected = collect_tests(a.python, [*paths, *keyword], pytest_args, a.package.rstrip("/"))
+    if not paths:  # pytest found them by its own settings: keep where they are, so refresh runs the same tests
+        paths = test_roots(collected)
     m = dict(package=a.package.rstrip("/"), tests=paths[0] if len(paths) == 1 else paths, python=a.python,
              commit=worktree_snapshot(),
              trace_opts=dict(steps=getattr(a, "steps", 500), values=not getattr(a, "no_values", False),
@@ -1401,8 +1454,8 @@ def main():
     sub = ap.add_subparsers(dest="cmd", required=True)
     r = sub.add_parser("record")
     r.add_argument("--package", default=None)
-    r.add_argument("--tests", nargs="+", default=["tests"], metavar="PATH",
-                   help="test folders, files or node ids to run (default: tests)")
+    r.add_argument("--tests", nargs="+", default=None, metavar="PATH",
+                   help="test folders, files or node ids to run (default: the tests pytest finds here)")
     r.add_argument("-k", dest="keyword", metavar="EXPRESSION", help="only tests matching this pytest -k expression")
     r.add_argument("--python", default=None, help="interpreter with pytest (default: ./.venv if present, else this one)")
     r.add_argument("--steps", type=int, default=500,
