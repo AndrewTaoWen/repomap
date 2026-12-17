@@ -1,0 +1,82 @@
+/* The Flow view's styles, shared by the repomap page and the VS Code panel. They use only colour tokens
+   (--bg, --panel, --fg, --muted, --line, --accent, --accent-soft, --add, --un, --setup, --setup-soft, --cur, --cur-soft,
+   --fn, --var, --empty, --mono, --sans), which each host defines. */
+#flow { display: grid; gap: 10px; }
+#flow[hidden] { display: none; }
+.flbox { overflow: auto; border: 1px solid var(--line); border-radius: 2px; background: var(--bg); max-height: 70vh; }
+.flbox svg { display: block; }
+.fln rect { fill: var(--panel); stroke: var(--line); stroke-width: 1.4; }
+.fln text { font: 12px var(--mono); fill: var(--fg); pointer-events: none; }
+.fln .sub { font-size: 10px; fill: var(--muted); }
+.fln { cursor: pointer; }
+.fln.test rect { fill: var(--accent-soft); stroke: var(--muted); }
+.fln.future { opacity: .45; }
+.fln.cur rect { stroke: var(--cur); stroke-width: 2.6; fill: var(--cur-soft); }
+.fln.raised rect { stroke: var(--un, #c2412d); stroke-dasharray: 4 2; }
+.fle path { fill: none; stroke: var(--empty); stroke-width: 1.2; }
+.fle.main path { stroke-width: 2.4; }
+.fln.main rect { stroke: var(--muted); stroke-width: 1.6; }
+.fln.main text:not(.sub) { fill: var(--fn); font-weight: 600; }
+.fln:not(.main):not(.test):not(.setup) text:not(.sub) { fill: var(--muted); }
+/* setup: calls a fixture makes before the test body (and cleanup after it), told apart by colour, not weight */
+.fln.setup rect { fill: var(--setup-soft); stroke: var(--setup); stroke-dasharray: 5 3; }
+.fln.setup text:not(.sub) { fill: var(--setup); }
+.fle.setup path { stroke: var(--setup); stroke-opacity: .7; stroke-dasharray: 5 3; }
+.fle.setup text { fill: var(--setup); }
+.flsteps li.setup .fn { color: var(--setup); }
+.fln.main.cur rect { stroke: var(--cur); stroke-width: 2.6; }
+.fle.main.cur path { stroke-width: 3; }
+.fle.done path { stroke: var(--muted); stroke-opacity: .7; }
+.fle.cur path { stroke: var(--cur); stroke-width: 2.6; stroke-opacity: 1; }
+.fle text { font: 10.5px var(--mono); fill: var(--muted); paint-order: stroke; stroke: var(--bg); stroke-width: 4px; pointer-events: none; }
+.fle.done text.ret { fill: var(--add); }
+.fle.cur text { fill: var(--fg); font-weight: 500; }
+.fle.cur text.ret { fill: var(--add); }
+.fle.cur text.arg { fill: var(--var); }
+.fle.cur text.err { fill: var(--un); }
+/* the list under the Test and Function boxes */
+.flmenu { position: fixed; z-index: 30; overflow: auto; max-width: calc(100vw - 8px); padding: 2px 0; border: 1px solid var(--line); border-radius: 2px; background: var(--panel); color: var(--fg); box-shadow: 0 4px 14px rgb(0 0 0 / .3); font: 12px var(--mono); }
+.flmenu[hidden] { display: none; }
+.flmenu > div { display: flex; justify-content: space-between; gap: 16px; padding: 3px 8px; white-space: nowrap; }
+.flmenu [data-k] { cursor: pointer; }
+.flmenu [data-k] > span:first-child { overflow: hidden; text-overflow: ellipsis; }
+.flmenu [data-k]:hover { background: var(--accent-soft); }
+.flmenu .on, .flmenu .on:hover { background: var(--cur-soft); }
+/* the code preview */
+.flpreview { position: fixed; z-index: 25; inset: 8px 8px auto auto; width: min(680px, calc(100vw - 16px)); max-height: calc(100vh - 16px); display: flex; flex-direction: column; border: 1px solid var(--line); border-radius: 2px; background: var(--panel); color: var(--fg); box-shadow: 0 4px 18px rgb(0 0 0 / .35); }
+.flpreview[hidden] { display: none; }
+.flphead { display: flex; gap: 6px; align-items: center; padding: 4px 8px; border-bottom: 1px solid var(--line); }
+.flphead .mono { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font: 12px var(--mono); }
+.flpreview > .note { margin: 0; padding: 10px; }
+.flpcode { display: grid; grid-template-columns: auto minmax(max-content, 1fr); overflow: auto; min-height: 0; padding: 6px 0; outline: none; }
+.flpcode pre { margin: 0; padding: 0 10px; font: 12px/1.5 var(--mono); white-space: pre; background: none; border: 0; }
+.flpcode .flpn { color: var(--muted); text-align: right; user-select: none; position: sticky; left: 0; background: var(--panel); }
+.flpc .cs { color: var(--add); } .flpc .cc { color: var(--muted); font-style: italic; } .flpc .ck { color: var(--setup); } .flpc .cf { color: var(--fn); font-weight: 600; } .flpc .cn { color: var(--var); }
+/* the right-click menu of a box or a line */
+.flcode { min-width: 180px; }
+.flcode button { display: block; width: 100%; padding: 4px 12px; border: 0; border-radius: 0; background: none; color: var(--fg); font: 12px var(--sans); text-align: left; cursor: pointer; }
+.flcode button:hover, .flcode button:focus { background: var(--accent-soft); outline: none; }
+.flsteps { position: relative; margin: 0; padding: 6px 0; list-style: none; border: 1px solid var(--line); border-radius: 2px; background: var(--panel); max-height: 260px; overflow: auto; }
+.flsteps li { display: grid; grid-template-columns: 1.4em 2.2em 1fr; gap: 4px; padding: 2px 10px; font: 12px var(--mono); cursor: pointer; white-space: nowrap; }
+.flsteps li:hover { background: var(--bg); }
+.flsteps li.on { background: var(--cur-soft); }
+.flsteps .i { color: var(--muted); text-align: right; }
+.flx { border: 0; background: none; padding: 0; font: 12px var(--mono); color: var(--muted); cursor: pointer; width: 1.4em; }
+.flx:hover, .flx[aria-expanded="true"] { color: var(--fg); }
+.flfull { grid-column: 3; white-space: normal; padding: 4px 0 8px; cursor: auto; }
+.flsteps li.open { background: var(--bg); }
+.flsteps li.open .ln { white-space: normal; overflow-wrap: anywhere; }
+.fvs { display: grid; gap: 2px; margin: 4px 0; font: 12px var(--mono); }
+.fh { font: 600 11px var(--sans); color: var(--muted); text-transform: uppercase; letter-spacing: .04em; margin-top: 4px; }
+.fv { overflow-wrap: anywhere; white-space: pre-wrap; }
+.fk { color: var(--muted); margin-right: 8px; }
+.fk::after { content: " ="; }
+.fitems { margin: 2px 0 2px 0; padding: 0 0 0 2.4em; list-style: decimal; }
+.fitems li { padding: 1px 0; }
+.val.err { color: var(--un); }
+.flsteps .a { color: var(--var); } .flsteps .r { color: var(--add); } .flsteps .x { color: var(--un); }
+
+/* a test whose call order was cut at the cap on calls per test */
+.flcut { flex-basis: 100%; margin: 4px 0 2px; padding: 6px 10px; border-left: 3px solid var(--chg, #b35900);
+  background: var(--chg-soft, rgba(179, 89, 0, .1)); font-size: 12.5px; line-height: 1.45; }
+.flcut code { font-size: 12px; overflow-wrap: anywhere; }

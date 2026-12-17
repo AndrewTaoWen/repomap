@@ -22,6 +22,48 @@
 
 **Heads up:** recordings keep real test values, which can include secrets. Keep `.repomap/` out of git, or record with `--no-values`.
 
+## Example
+
+On a small to-do app ([taskboard](https://github.com/AndrewTaoWen/repomap/tree/main/cli/examples/taskboard)).
+
+**Record once:**
+```
+$ repomap record --package src/taskboard
+Recorded 14 tests, 35 functions, 37 call edges in 2s -> .repomap/memory.json and .repomap/graph.db
+```
+
+**What values did a function see?**
+```
+$ repomap query fn due_label
+taskboard/render.py:due_label  (line 28, 26 calls)
+  due: datetime.date×18, NoneType×8  [none×8]
+  today: datetime.date×26
+  -> str×26  [empty×8, nonempty×18]
+```
+
+**Edit `due_label`, then ask what it affects:**
+```
+$ repomap impact
+Changed:
+  taskboard/render.py:due_label  (10 tests)
+
+Callers (pieces that depend on it):
+  direct  taskboard.render: render_task
+
+Tests that run it: 10 of 14
+     6  tests/test_render.py
+     4  tests/test_app.py
+
+Run them:
+  python -m pytest -q tests/test_app.py::test_mark_done tests/test_render.py::test_due_label ...
+```
+
+**Try one call with your own input:**
+```
+$ repomap call "taskboard.forms:clean_title('  Buy   milk ')"
+clean_title('  Buy   milk ') returned 'Buy milk'
+```
+
 ## What you get
 
 - **Impact:** `repomap impact` lists what your edit touches and the exact tests to re-run

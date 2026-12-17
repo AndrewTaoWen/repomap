@@ -101,3 +101,16 @@ def test_the_pypi_page_has_no_private_or_broken_links():
         prefix = "https://raw.githubusercontent.com/AndrewTaoWen/repomap/main/"
         if target.startswith(prefix):
             assert (REPO / target.removeprefix(prefix)).exists(), target
+
+
+def test_the_pypi_page_examples_use_real_commands():
+    """Each '$ repomap ...' example on the PyPI page names a command the CLI has."""
+    import re
+    import subprocess
+    import sys
+    page = (REPO / "cli" / "PYPI.md").read_text()
+    shown = set(re.findall(r"^\$ repomap (\w+)", page, re.MULTILINE))
+    assert {"record", "impact", "query", "call"} <= shown
+    help_text = subprocess.run([sys.executable, str(REPO / "cli" / "repomap.py"), "--help"],
+                               capture_output=True, text=True).stdout
+    assert [command for command in shown if f"repomap {command}" not in help_text] == []
