@@ -165,47 +165,77 @@ def traced_pytest(m, test_args, out, plugin=None, extra_env=None):
 def collect_tests(python, test_args, pytest_args=(), package=None):
     """Ask pytest which tests it finds, without running any ('pytest --collect-only'), and which files collecting them
     imported. Stops, before any tracing, when pytest isn't installed, can't collect the tests, or finds none.
-    Returns {'tests': [test ids], 'imported': [absolute file paths], 'rootdir': ...}."""
-    # the same import path the traced run will have: the package's parent folder, or (no package yet) both layouts
-    import_path = [str(Path(package).parent)] if package else ["src", "."] if Path("src").is_dir() else ["."]
-    with tempfile.TemporaryDirectory() as folder:
-        out = Path(folder) / "collected.json"
-        env = {**os.environ, "REPOMAP_COLLECT_OUT": str(out),
+    Returns {'tests': [test ids], 'imported': [absolute file paths], 'rootdir': pytest's root folder}."""
+
+    # Give pytest the same import path the traced run will have, so a test that imports here imports there too:
+    # the package's parent folder ('src' for src/mypkg), or, with no package chosen yet, both usual layouts.
+    if package:
+        import_path = [str(Path(package).parent)]
+    elif Path("src").is_dir():
+        import_path = ["src", "."]
+    else:
+        import_path = ["."]
+
+    with tempfile.TemporaryDirectory() as scratch_folder:
+        # Our small pytest plugin ('repomap_collect') writes what pytest collected to this file.
+        collected_file = Path(scratch_folder) / "collected.json"
+        env = {**os.environ, "REPOMAP_COLLECT_OUT": str(collected_file),
                "PYTHONPATH": os.pathsep.join([*import_path, str(PLUGIN), os.environ.get("PYTHONPATH", "")])}
-        cmd = [python, "-m", "pytest", "--collect-only", "-q", "-p", "no:cacheprovider", "-p", "no:randomly",
-               "-o", "addopts=", "-p", "repomap_collect", *pytest_args, *test_args]
-        found = subprocess.run(cmd, env=env, capture_output=True, text=True)
-        output = found.stdout + found.stderr
-        if "No module named pytest" in output:
+
+        # The same flags as the traced run, plus '--collect-only': pytest finds and imports the tests, runs none.
+        command = [python, "-m", "pytest", "--collect-only", "-q", "-p", "no:cacheprovider", "-p", "no:randomly",
+                   "-o", "addopts=", "-p", "repomap_collect", *pytest_args, *test_args]
+        collection = subprocess.run(command, env=env, capture_output=True, text=True)
+        pytest_output = collection.stdout + collection.stderr
+
+        # 1. pytest isn't installed in the interpreter that runs the tests.
+        if "No module named pytest" in pytest_output:
             sys.exit(f"pytest isn't installed in {python}, which runs your tests. Install it there:\n"
                      f"  {shlex.quote(python)} -m pip install pytest\n"
                      "Or point --python at the interpreter your tests use (default: ./.venv or ./venv if there is "
                      "one, else the Python repomap is installed in).")
-        collected = json.loads(out.read_text()) if out.exists() else None
-    args = " ".join(map(shlex.quote, test_args))
-    where = args or "this folder"
-    if collected is None or found.returncode not in (0, 5):
-        errors = [line for line in output.splitlines() if line.startswith(("E  ", "ERROR", "INTERNALERROR"))]
+
+        collected = json.loads(collected_file.read_text()) if collected_file.exists() else None
+
+    # How to name the tests in messages, and how to repeat the collection by hand.
+    test_args_text = " ".join(map(shlex.quote, test_args))
+    where = test_args_text or "this folder"
+
+    # 2. pytest ran but couldn't collect the tests: an import error, a missing path, a bad option.
+    #    (Exit code 5 only means 'no tests', handled next.)
+    if collected is None or collection.returncode not in (0, 5):
+        error_lines = [line for line in pytest_output.splitlines()
+                       if line.startswith(("E  ", "ERROR", "INTERNALERROR"))]
+        shown = (error_lines or pytest_output.splitlines())[-12:]
         sys.exit(f"pytest couldn't collect the tests in {where}, so nothing was recorded:\n"
-                 + "\n".join(f"  {line}" for line in (errors or output.splitlines())[-12:])
-                 + f"\nSee the whole error: {shlex.quote(python)} -m pytest --collect-only -q {args}".rstrip())
+                 + "\n".join(f"  {line}" for line in shown)
+                 + f"\nSee the whole error: {shlex.quote(python)} -m pytest --collect-only -q {test_args_text}".rstrip())
+
+    # 3. pytest found nothing to run.
     if not collected["tests"]:
         sys.exit(f"pytest found no tests in {where} (from {collected['rootdir']}). Run repomap from your project's "
                  "root folder (where you run pytest), or pass --tests.")
+
     return collected
 
 
 def test_roots(collected):
     """The top folders (or files) the collected tests live in, from this folder: ['tests'] for tests/unit/test_a.py
     and tests/test_b.py."""
+    this_folder = Path.cwd().resolve()
     roots = set()
-    for test in collected["tests"]:
-        file = (Path(collected["rootdir"]) / test.split("::", 1)[0]).resolve()
+
+    for test_id in collected["tests"]:
+        # A test id is 'path/to/test_file.py::test_name', with the path from pytest's root folder.
+        test_file = (Path(collected["rootdir"]) / test_id.split("::", 1)[0]).resolve()
+
         try:
-            parts = file.relative_to(Path.cwd().resolve()).parts
-        except ValueError:  # outside this folder: keep it as pytest named it
-            parts = (str(file),)
-        roots.add(parts[0])
+            path_parts = test_file.relative_to(this_folder).parts
+        except ValueError:  # outside this folder: keep the whole path
+            path_parts = (str(test_file),)
+
+        roots.add(path_parts[0])
+
     return sorted(roots)
 
 
@@ -428,15 +458,23 @@ def build_graph(m):
 
 def record(a):
     check_can_record(a.package.rstrip("/"), a.python)
+
+    # Which tests: the ones asked for, else tests/ when there is one, else whatever pytest's own settings find.
     paths = [a.tests] if isinstance(a.tests, str) else list(a.tests or [])
     if not paths and Path("tests").is_dir():
-        paths = ["tests"]  # the usual place; elsewhere pytest's own settings (testpaths) decide
+        paths = ["tests"]
+
+    # Before tracing anything, ask pytest which tests it finds. This stops right away, with pytest's own error,
+    # when pytest is missing, the tests can't be imported, or there are none.
     pytest_args = getattr(a, "pytest_args", None) or []
     pytest_args = shlex.split(pytest_args) if isinstance(pytest_args, str) else list(pytest_args)
     keyword = ["-k", a.keyword] if getattr(a, "keyword", None) else []
     collected = collect_tests(a.python, [*paths, *keyword], pytest_args, a.package.rstrip("/"))
-    if not paths:  # pytest found them by its own settings: keep where they are, so refresh runs the same tests
+
+    # pytest found the tests by its own settings: remember their folders, so refresh runs the same tests.
+    if not paths:
         paths = test_roots(collected)
+
     m = dict(package=a.package.rstrip("/"), tests=paths[0] if len(paths) == 1 else paths, python=a.python,
              commit=worktree_snapshot(),
              trace_opts=dict(steps=getattr(a, "steps", 500), values=not getattr(a, "no_values", False),
