@@ -6,7 +6,7 @@ build-backend = "setuptools.build_meta"
 name = "repomap-tests"
 dynamic = ["version"]
 description = "Remember what your test suite runs, then ask what a change will touch and which tests to run, without running anything."
-readme = "README.md"
+readme = { file = "PYPI.md", content-type = "text/markdown" }
 requires-python = ">=3.12"
 license = "MIT"
 license-files = ["LICENSE"]
