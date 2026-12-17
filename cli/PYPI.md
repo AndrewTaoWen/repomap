@@ -4,18 +4,20 @@
 
 ![Lenses in VS Code: 10 tests run this, show flow](https://raw.githubusercontent.com/AndrewTaoWen/repomap/main/docs/demo/step3-lenses.jpg)
 
-## Start (about 2 minutes)
+## Start (about 3 minutes)
 
-1. Install:
+1. Open a terminal in your project's root folder (where you run `pytest`).
+2. Turn on the virtualenv your tests use, then install repomap and pytest into it:
    ```
-   pip install "repomap-tests[mcp]"
+   source .venv/bin/activate
+   pip install "repomap-tests[mcp]" pytest
    ```
-2. Record your tests once:
+3. Record your tests once. repomap runs them and saves what each one called to `.repomap/`:
    ```
-   cd path/to/your/project
-   repomap record --package src/mypkg
+   repomap record
    ```
-3. Ask what an edit affects:
+   It finds your code folder (`src/mypkg` or `mypkg`) and says which one it used. If it asks, pass it: `repomap record --package src/mypkg`.
+4. Change a function, then ask which tests to re-run:
    ```
    repomap impact
    ```
@@ -28,7 +30,8 @@ On a small to-do app ([taskboard](https://github.com/AndrewTaoWen/repomap/tree/m
 
 **Record once:**
 ```
-$ repomap record --package src/taskboard
+$ repomap record
+Using --package src/taskboard (the only package here).
 Recorded 14 tests, 35 functions, 37 call edges in 2s -> .repomap/memory.json and .repomap/graph.db
 ```
 
@@ -47,12 +50,7 @@ $ repomap impact
 Changed:
   taskboard/render.py:due_label  (10 tests)
 
-Callers (pieces that depend on it):
-  direct  taskboard.render: render_task
-
 Tests that run it: 10 of 14
-     6  tests/test_render.py
-     4  tests/test_app.py
 
 Run them:
   python -m pytest -q tests/test_app.py::test_mark_done tests/test_render.py::test_due_label ...
@@ -70,13 +68,11 @@ clean_title('  Buy   milk ') returned 'Buy milk'
 - **Browser view:** `repomap serve --open` shows callers, tests and values
 - **VS Code extension:** lenses and hovers above each function (`code --install-extension repomap-tools.repomap`)
 - **MCP server:** `repomap-mcp` lets AI agents check impact before editing
-- **JSON:** add `--json` to any command
 
 ## Good to know
 
 - The pip name is `repomap-tests`. The commands and the import are `repomap`.
-- No dependencies, except the MCP SDK for `[mcp]`.
-- Your tests run in your project's own Python (its `.venv` if it has one), which needs pytest.
+- Your tests run in your project's own Python (its `.venv` or `venv` if it has one, else this one). It needs pytest.
 
 ## Links
 
