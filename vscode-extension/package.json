@@ -2,7 +2,7 @@
   "name": "repomap",
   "displayName": "Pytest Code Graph",
   "description": "Turn pytest runs into a call graph: see which tests run each function, and with what values.",
-  "version": "0.1.6",
+  "version": "0.1.7",
   "publisher": "repomap-tools",
   "license": "MIT",
   "icon": "media/icon.png",
