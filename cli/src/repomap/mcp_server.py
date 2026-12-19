@@ -158,14 +158,14 @@ def refresh(diff_rev: str | None = None) -> dict:
 
 @server.tool(annotations=WRITE)
 @friendly
-def record(package: str | None = None, tests: str = "tests", python: str | None = None) -> dict:
+def record(package: str | None = None, tests: str | None = None, python: str | None = None) -> dict:
     """Trace the WHOLE test suite once and save the memory (.repomap/memory.json). Slow: as long as a full test
     run plus tracing overhead (werkzeug, ~1,000 tests: 33 s). Only needed once per repo; use `refresh` after.
 
-    package: the package directory, e.g. "src/mypkg" (guessed if there is exactly one). tests: the tests
-    directory. python: interpreter with pytest and the project installed (default: ./.venv if present, else the
+    package: the package directory, e.g. "src/mypkg" (default: the package the tests import). tests: the tests
+    directory (default: the tests pytest finds). python: interpreter with pytest and the project installed (default: ./.venv if present, else the
     one running this server)."""
-    return cli.record(SimpleNamespace(package=(package or cli.guess_package()).rstrip("/"), tests=tests,
+    return cli.record(SimpleNamespace(package=package, tests=tests,
                                       python=python or cli.guess_python(), quiet=True))
 
 
