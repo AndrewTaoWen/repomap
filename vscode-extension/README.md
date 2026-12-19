@@ -1,44 +1,57 @@
 # Pytest Code Graph (repomap for VS Code)
 
-**Turn pytest runs into a call graph. See which tests run each function, and with what values, beside your code.**
+**See which tests run each function, and with what values, beside your code.**
 
-## Start (about 2 minutes)
+## Start (about 3 minutes)
 
-1. Install the CLI: `pip install repomap-tests`
-2. Record your tests once, in your project:
+The extension shows a recording made by the repomap command line tool:
+
+1. Open a terminal in your project's root folder (where you run `pytest`).
+2. Turn on the virtualenv your tests use:
+   ```
+   source .venv/bin/activate
+   ```
+3. Install repomap and pytest into it:
+   ```
+   pip install repomap-tests pytest
+   ```
+4. Record your tests once. repomap runs them and saves what each one called to `.repomap/`:
    ```
    repomap record
-   repomap graph update
    ```
-3. Open the project in VS Code. Lenses appear above each tested function.
+   First it checks, without running anything, that pytest finds your tests. Then it uses the package your tests import (`src/mypkg` or `mypkg`) and says which. If they import several, pass one: `repomap record --package src/mypkg`.
+5. Open that folder in VS Code, or any folder above it. Lenses appear above each tested function.
 
-Needs VS Code 1.94+ and Python 3.12+. Cursor and VSCodium: same name on Open VSX.
+It finds `.repomap/` up to 4 folders down, and uses your project's `.venv` or `venv` repomap.
+
+Needs VS Code 1.94+ and Python 3.12+. Also on Open VSX.
 
 ## What you get
 
-- **Lenses.** "10 tests run this" (pick one to follow) and "show flow" above each function.
+- **Lenses.** "10 tests run this" and "show flow" above each function.
 
   ![Lenses above a function: 10 tests run this, show flow](https://raw.githubusercontent.com/AndrewTaoWen/repomap/main/docs/demo/step3-lenses.jpg)
-- **Hover values.** Hover a `def` line: the values its first recorded call took, and what came back or was raised.
+- **Hover values.** Hover a `def` line: what its first recorded call got and returned.
 
   ![Hover showing a call's arguments and return value](https://raw.githubusercontent.com/AndrewTaoWen/repomap/main/docs/demo/step4-hover.jpg)
-- **Flow panel.** One test's calls as boxes and arrows, with the values that went in and came back. It follows your cursor; double-click a box to open its code.
+- **Flow panel.** One test's calls as boxes and arrows, with values. It follows your cursor.
 
   ![Flow panel stepping through one test](https://raw.githubusercontent.com/AndrewTaoWen/repomap/main/docs/demo/step5-flow-panel.jpg)
-- **Run with values.** Re-run any function with values you choose, from a test's call or from scratch.
-- **Refresh on save** (off by default). Re-runs only the tests that touch the files you saved.
+- **Run with values.** Re-run a function with your own values.
+- **Refresh on save** (off by default). Re-runs only the tests that touch saved files.
 
 ## Settings
 
 | Setting | Default | What it does |
 |---|---|---|
-| `repomap.command` | `repomap` | How to run the CLI, e.g. `python -m repomap` or a virtualenv's `repomap`. |
+| `repomap.root` | found | The folder with `.repomap/`, e.g. `cli`. Empty: the closest one around the file you're in. |
+| `repomap.command` | `repomap` | How to run the CLI. Left as is: your project's `.venv`/`venv` repomap, else the one on PATH. |
 | `repomap.followCursor` | on | The panel jumps to the function under the cursor. |
-| `repomap.refreshOnSave` | off | After a save, re-trace the tests that run the changed files. Runs your tests without asking. |
-| `repomap.codeLens` | on | "N tests run this · show flow" and "run with values…" above functions. |
+| `repomap.refreshOnSave` | off | Re-trace the tests that run a saved file. Runs your tests without asking. |
+| `repomap.codeLens` | on | The lenses above functions. |
 
 ## Privacy
 
-Recorded values can include secrets from test fixtures. They stay on your machine: the extension only reads `.repomap/` and loads nothing from the network.
+Recorded values can include secrets. They stay on your machine: nothing loads from the network.
 
 More: [repomap on GitHub](https://github.com/AndrewTaoWen/repomap) · [build and develop](https://github.com/AndrewTaoWen/repomap/blob/main/vscode-extension/DEVELOP.md)
