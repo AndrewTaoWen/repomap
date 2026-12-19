@@ -19,8 +19,8 @@ When `.repomap/graph.db` or `.repomap/runs.json` changes (after `repomap record`
 ```
 cd vscode-extension
 npm install
-npm run package          # makes repomap-0.1.6.vsix
-code --install-extension repomap-0.1.6.vsix
+npm run package          # makes repomap-0.1.7.vsix
+code --install-extension repomap-0.1.7.vsix
 ```
 
 Or open this folder in VS Code and press F5 to start a window with the extension loaded.
