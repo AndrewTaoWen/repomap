@@ -91,7 +91,12 @@
         "repomap.command": {
           "type": "string",
           "default": "repomap",
-          "description": "How to run the repomap CLI, e.g. 'repomap' or 'python -m repomap' or a path to a virtualenv's repomap."
+          "description": "How to run the repomap CLI, e.g. 'python -m repomap' or a path to a virtualenv's repomap. Left at 'repomap', the extension first uses the repomap in a .venv or venv folder of your project, then the one on PATH."
+        },
+        "repomap.root": {
+          "type": "string",
+          "default": "",
+          "description": "The folder that holds the recording (.repomap), absolute or from the open folder, e.g. 'cli'. Leave empty to find it: the closest .repomap around the file you're in, up to 4 folders down."
         },
         "repomap.followCursor": {
           "type": "boolean",

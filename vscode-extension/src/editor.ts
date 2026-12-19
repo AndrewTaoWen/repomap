@@ -18,7 +18,7 @@ export class RecordedLenses implements vscode.CodeLensProvider, vscode.HoverProv
   private readonly changed = new vscode.EventEmitter<void>();
   readonly onDidChangeCodeLenses = this.changed.event;
 
-  constructor(private readonly panel: FlowPanel, private readonly root: () => string | undefined) {}
+  constructor(private readonly panel: FlowPanel, private readonly root: (file?: string) => string | undefined) {}
 
   /** A new recording: lenses are worked out again. */
   refresh(): void {
@@ -26,7 +26,7 @@ export class RecordedLenses implements vscode.CodeLensProvider, vscode.HoverProv
   }
 
   private async functionsIn(document: vscode.TextDocument) {
-    const root = this.root();
+    const root = this.root(document.uri.fsPath);
     const file = root && relativePath(root, document.uri.fsPath);
     if (!root || !file) return { file: undefined, functions: [] };
     return { file, functions: await this.panel.recordedFunctions(root).catch(() => []) };

@@ -10,6 +10,7 @@ import { codeLocation, findDefinition, functionAt, relativePath } from "./follow
 
 import { FORM_QUESTIONS, FormQuestion, Forms } from "./forms";
 import { isProjectFile } from "./refresh";
+import { repomapCommand } from "./workspace";
 import { makeNonce, panelHtml } from "./webview";
 
 type Message =
@@ -25,8 +26,9 @@ export interface Source { file: string; start: number; code: string }
 export class FlowPanel implements vscode.WebviewViewProvider {
   static readonly viewId = "repomap.flow";
   private view?: vscode.WebviewView;
-  private functions?: Promise<RecordedFunction[]>;
-  private runs = new Map<string, Promise<RecordedRun>>();
+  private functions = new Map<string, Promise<RecordedFunction[]>>();  // by recording folder
+  private runs = new Map<string, Promise<RecordedRun>>();  // by test, for the recording shown
+  private shown?: string;  // the recording folder the panel's page shows
   private ready = false;
   private opening?: { type: "openFunction"; file: string; name: string };
   private following?: string;
@@ -34,13 +36,14 @@ export class FlowPanel implements vscode.WebviewViewProvider {
 
   private readonly forms: Forms;
 
-  constructor(private readonly extensionUri: vscode.Uri, private readonly root: () => string | undefined, memory: vscode.Memento) {
+  constructor(private readonly extensionUri: vscode.Uri, private readonly findRoot: (file?: string) => string | undefined,
+              memory: vscode.Memento) {
     const folder = () => {
       const root = this.root();
-      if (!root) throw new Error("No folder in this workspace has a .repomap recording.");
+      if (!root) throw new Error("No .repomap recording in this workspace. Run 'repomap record' in your project's root folder.");
       return root;
     };
-    const command = () => vscode.workspace.getConfiguration("repomap").get<string>("command", "repomap");
+    const command = () => repomapCommand(folder());
     this.forms = new Forms({
       files: async () => (await vscode.workspace.findFiles(new vscode.RelativePattern(folder(), "**/*.py"), undefined, 3000))
         .filter(uri => isProjectFile(folder(), uri.fsPath)).flatMap(uri => relativePath(folder(), uri.fsPath) ?? []),
@@ -78,7 +81,7 @@ export class FlowPanel implements vscode.WebviewViewProvider {
 
   /** Re-read the recording, e.g. after 'repomap record' or 'repomap graph update' changed .repomap/graph.db. */
   reload(): void {
-    this.functions = undefined;
+    this.functions.clear();
     this.runs.clear();
     this.following = undefined;
     this.view?.webview.postMessage({ type: "reload" });
@@ -108,7 +111,7 @@ export class FlowPanel implements vscode.WebviewViewProvider {
   /** Show the cursor's function in the panel: its first call in the test shown, or in the shortest test that calls
    *  it. Moving inside the same function does nothing, so stepping through its calls isn't interrupted. */
   async follow(document: vscode.TextDocument, line: number): Promise<void> {
-    const root = this.root();
+    const root = this.root(document.uri.fsPath);
     if (!this.view?.visible || !root) return;
     const file = relativePath(root, document.uri.fsPath);
     if (!file) return;
@@ -157,20 +160,41 @@ export class FlowPanel implements vscode.WebviewViewProvider {
   recordedRun(test: string): Promise<RecordedRun> | undefined {
     const root = this.root();
     if (!root) return undefined;
-    const command = vscode.workspace.getConfiguration("repomap").get<string>("command", "repomap");
     if (!this.runs.has(test)) {
-      const run = runFlow<RecordedRun>(command, root, "run", test);
+      const run = runFlow<RecordedRun>(repomapCommand(root), root, "run", test);
       run.catch(() => this.runs.delete(test));
       this.runs.set(test, run);
     }
     return this.runs.get(test);
   }
 
+  /** The recorded functions of one recording, read once (a workspace can hold several recordings). */
   recordedFunctions(root: string): Promise<RecordedFunction[]> {
-    const command = vscode.workspace.getConfiguration("repomap").get<string>("command", "repomap");
-    this.functions ??= runFlow<RecordedFunction[]>(command, root, "functions");
-    this.functions.catch(() => { this.functions = undefined; });  // try again next time
-    return this.functions;
+    let functions = this.functions.get(root);
+
+    if (!functions) {
+      functions = runFlow<RecordedFunction[]>(repomapCommand(root), root, "functions");
+      functions.catch(() => this.functions.delete(root));  // a failed read is tried again next time
+      this.functions.set(root, functions);
+    }
+
+    return functions;
+  }
+
+  /** The recording for a file (by default the active editor's). When it isn't the one the panel shows (you moved to
+   *  a file of another recording), the panel switches to it. */
+  private root(file?: string): string | undefined {
+    const root = this.findRoot(file);
+
+    // Another recording than the one on screen: forget the old one's runs and have the page load the new one.
+    if (root && this.shown && root !== this.shown) {
+      this.runs.clear();
+      this.following = undefined;
+      this.view?.webview.postMessage({ type: "reload" });
+    }
+
+    this.shown = root ?? this.shown;
+    return root;
   }
 
   /** The file that defines a box's function or test, as the editor has it now (unsaved edits included), and its lines
@@ -211,13 +235,12 @@ export class FlowPanel implements vscode.WebviewViewProvider {
   private async answer(message: Exclude<Message, { type: "open" }>): Promise<void> {
     if (!message.id) return;  // not a question (the refresh line's messages)
     const root = this.root();
-    const command = vscode.workspace.getConfiguration("repomap").get<string>("command", "repomap");
     try {
-      if (!root) throw new Error("No folder in this workspace has a .repomap recording. Run 'repomap record', then 'repomap graph update'.");
+      if (!root) throw new Error("No .repomap recording in this workspace. In a terminal, from your project's root folder: 'repomap record'.");
       const data = isFormQuestion(message) ? await this.forms.answer(message)
         : message.type === "source" ? await this.source(root, message.key, message.test)
         : message.type === "functions" ? await this.recordedFunctions(root)
-        : await runFlow(command, root, message.type, message.type === "run" ? message.test : undefined);
+        : await runFlow(repomapCommand(root), root, message.type, message.type === "run" ? message.test : undefined);
       this.view?.webview.postMessage({ id: message.id, data });
     } catch (error) {
       this.view?.webview.postMessage({ id: message.id, error: (error as Error).message });
