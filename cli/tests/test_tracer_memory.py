@@ -1,12 +1,26 @@
 """Recording SQLAlchemy's 29,000 tests ran out of memory: the tracer made a fresh string for every line of every
 test and kept every test's call rows until the end. Line keys are now made once and shared, a finished test keeps
 its lines as a sorted tuple, and call rows go to a side file as each test ends."""
-import json, os, sys
+import importlib.util, json, os
 
 from conftest import CLI
 
-sys.path.insert(0, str(CLI / "src" / "repomap" / "_plugin"))
-import repomap_trace  # noqa: E402
+
+def private_tracer_module():
+    """A copy of the tracer module of its own. When repomap records its own suite, 'import repomap_trace' would hand
+    back the live tracer that is recording this very run, and these tests patch and dump it."""
+    tracer_file = CLI / "src" / "repomap" / "_plugin" / "repomap_trace.py"
+
+    # Load the file under another module name, so it never shares state with a tracer that is already running.
+    spec = importlib.util.spec_from_file_location("repomap_trace_under_test", tracer_file)
+    tracer_module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(tracer_module)
+
+    return tracer_module
+
+
+# The tests below use and patch this copy, never the live tracer.
+repomap_trace = private_tracer_module()
 
 
 def run_lines(recorder, nodeid, code, lines):
