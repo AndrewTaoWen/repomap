@@ -16,7 +16,7 @@ Tables
   test_calls(test, seq, depth, parent_seq, function, args, ret, raised)   a view over call_rows, which stores
                                                           each distinct test, function and value once in strings
   files(file, hash)                                       what the static layer was built from
-  meta(key, value)                                        commit, built time, package
+  meta(key, value)                                        commit, built time, package, language
 View
   effective_arrows                                        the arrows impact walks: runtime + static fallback
 
@@ -238,7 +238,9 @@ def build(package, memory, calls=None, path=DB, commit=None):
         put_static(db, static.extract(package))
         record_files(db, package)
         put_runtime(db, memory, calls or {})
-        set_meta(db, package=str(package), commit=commit or memory.get("commit") or "", built=str(time.time()))
+        # the language the tests are written in: a recording that doesn't say is Python
+        set_meta(db, package=str(package), commit=commit or memory.get("commit") or "", built=str(time.time()),
+                 language=memory.get("language", "python"))
     return db
 
 
