@@ -131,3 +131,49 @@ def test_javascript_package_guess(tmp_path, monkeypatch):
 
     (tmp_path / "src" / "index.ts").write_text("")
     assert javascript.guess_package() == "src"
+
+
+def test_files_are_read_by_the_adapter_for_their_extension():
+    """impact and refresh read each changed file to find the function around a line; a .ts file must go to the
+    TypeScript reader and a .py file to Python's, whatever the recording's language."""
+    assert lang.for_file("shopkit/cart.ts") is lang.javascript
+    assert lang.for_file("app/view.tsx") is lang.javascript
+    assert lang.for_file("pkg/mod.py") is python
+
+
+def test_a_file_and_line_target_can_name_a_typescript_file():
+    """'repomap impact shopkit/cart.ts:12' names a line, the same as 'pkg/mod.py:12' always could."""
+    assert cli.FILE_AND_LINE.match("shopkit/cart.ts:12").groups() == ("shopkit/cart.ts", "12")
+    assert cli.FILE_AND_LINE.match("pkg/mod.py:7").groups() == ("pkg/mod.py", "7")
+    assert cli.FILE_AND_LINE.match("Cart.add") is None
+
+
+def test_js_modules_are_shown_by_their_path():
+    """Callers are grouped by module; 'shopkit/checkout' reads better for a TS file than 'shopkit.checkout.ts'."""
+    assert cli.module("shopkit/checkout.ts:total") == "shopkit/checkout"
+    assert cli.module("pkg/sub/__init__.py:f") == "pkg.sub"
+
+
+def test_the_vitest_command_runs_exactly_the_named_tests():
+    """The 'Run them' line for a JS recording passes Vitest the test files and a name pattern built from the
+    'file::describe::name' ids, joined with ' > ' as Vitest names tests, with regex characters escaped."""
+    tests = ["tests/cart.test.ts::Cart::item count", "tests/money.test.ts::round (half up)"]
+    command = lang.javascript.run_command({}, tests)
+    assert command == ("npx vitest run tests/cart.test.ts tests/money.test.ts "
+                       "-t '^(Cart > item count|round \\(half up\\))$'")
+
+
+def test_refresh_runs_single_vitest_tests_by_name_but_whole_files_as_files(tmp_path, monkeypatch):
+    """Refresh passes test ids; Vitest gets their files plus a name pattern. A bare file keeps all its tests, so
+    then no pattern is added."""
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "src").mkdir()
+    (tmp_path / "node_modules" / "vitest").mkdir(parents=True)  # a stand-in for an installed Vitest
+    (tmp_path / "node_modules" / "vitest" / "vitest.mjs").write_text("")
+    memory = {"package": "src", "python": "node"}
+
+    by_id, _ = lang.javascript.traced_test_command(memory, ["tests/a.test.ts::adds"], tmp_path / "out.json")
+    assert by_id[-3:] == ["-t", "^(adds)$", "tests/a.test.ts"]
+
+    by_file, _ = lang.javascript.traced_test_command(memory, ["tests/a.test.ts"], tmp_path / "out.json")
+    assert "-t" not in by_file

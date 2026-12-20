@@ -6,7 +6,7 @@ import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { extractStatic } from "../../src/repomap/_plugin/js/static.mjs";
+import { extractStatic, readSources } from "../../src/repomap/_plugin/js/static.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const SHOPKIT = path.resolve(HERE, "..", "..", "examples", "shopkit-ts", "src", "shopkit");
@@ -106,4 +106,27 @@ test("on shopkit-ts every function key is one the rewriter can record", () => {
     assert.ok(keys.has(key), key);
   }
   assert.deepEqual(read.errors, []);
+});
+
+test("readSources gives each text's functions, outer ones first, with the graph's names", () => {
+  // impact turns a changed line into the function around it with these spans
+  const read = readSources({ "use.ts": USE });
+  assert.deepEqual(read["use.ts"].functions, [
+    [2, 2, "total"], [2, 2, "total.<anonymous:2>"], [2, 2, "total.<anonymous:2>"],
+    [3, 8, "build"], [4, 4, "build.helper"],
+  ]);
+  assert.equal(read["use.ts"].error, null);
+});
+
+test("readSources reports the first syntax error with its line", () => {
+  // refresh stops on a file that doesn't parse rather than record a broken run
+  const read = readSources({ "bad.ts": "export const a = 1;\nexport const b = ;\nexport const c = 3;\n" });
+  assert.equal(read["bad.ts"].error[0], 2);
+});
+
+test("readSources parses JSX only in .tsx and .jsx files", () => {
+  // '<T>(x)' is a type cast in .ts and an element in .tsx, so the extension decides
+  const read = readSources({ "view.tsx": "export const View = () => <div>hi</div>;\n" });
+  assert.equal(read["view.tsx"].error, null);
+  assert.deepEqual(read["view.tsx"].functions, [[1, 1, "View"]]);
 });

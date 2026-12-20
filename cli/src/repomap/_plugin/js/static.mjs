@@ -137,6 +137,40 @@ export function extractStatic(packageRoot, only = null) {
 
 // ---------- what a call points at ----------
 
+/** Each source text's functions and first syntax error, without a program: what 'impact' and 'refresh' need to
+ *  turn a changed line into the function around it. 'sources' maps a file name (only its extension matters) to its
+ *  text; the answer maps the same names to { functions: [[start, end, name], ...], error: [line, message] or null }.
+ *  Names match the graph's keys ('Cart.add', 'outer.<anonymous:8>'), and outer functions come before inner ones. */
+export function readSources(sources) {
+  const read = {};
+  for (const [fileName, text] of Object.entries(sources)) {
+    const sourceFile = ts.createSourceFile(fileName, text, ts.ScriptTarget.ESNext, true, scriptKindOf(fileName));
+    const lineOf = position => sourceFile.getLineAndCharacterOfPosition(position).line + 1;
+
+    // every function, in source order: a parent always starts before the functions inside it
+    const functions = [];
+    const visit = node => {
+      if (isFunctionLike(node)) functions.push([lineOf(node.getStart(sourceFile)), lineOf(node.end), qualifiedName(node)]);
+      ts.forEachChild(node, visit);
+    };
+    visit(sourceFile);
+
+    // the first syntax error, as Python's 'compile' reports one
+    const first = sourceFile.parseDiagnostics?.[0];
+    const error = first ? [lineOf(first.start ?? 0), ts.flattenDiagnosticMessageText(first.messageText, " ")] : null;
+    read[fileName] = { functions, error };
+  }
+  return read;
+}
+
+/** How TypeScript should parse a file, from its extension: JSX is only allowed in .tsx and .jsx files. */
+function scriptKindOf(fileName) {
+  if (/\.tsx$/.test(fileName)) return ts.ScriptKind.TSX;
+  if (/\.jsx$/.test(fileName)) return ts.ScriptKind.JSX;
+  if (/\.[mc]?js$/.test(fileName)) return ts.ScriptKind.JS;
+  return ts.ScriptKind.TS;
+}
+
 function isFunctionLike(node) {
   return ts.isFunctionDeclaration(node) || ts.isFunctionExpression(node) || ts.isArrowFunction(node) ||
     ts.isMethodDeclaration(node) || ts.isConstructorDeclaration(node) || ts.isGetAccessorDeclaration(node) ||
