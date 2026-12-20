@@ -1,6 +1,6 @@
 # repomap for TypeScript, JavaScript and React: design and trade-offs
 
-**Status: proposed. Nothing is built yet, and every decision below is still open.** Each one lists the options, what each costs, and the option we recommend. When a decision is made, its "Decision" line gets filled in, and the reason stays here so later work doesn't reopen it.
+**Status: decided on 2026-12-20; nothing built yet.** Andrew took the recommended option in all 15 decisions. Each one still lists the options and what each costs, so later work doesn't reopen them without a reason.
 
 ## Why this is harder than Python
 
@@ -42,7 +42,7 @@ Python gets lines, call edges, call order and values from one hook. We need all 
 | Debugger breakpoints through Node's inspector | Reads values without rewriting code, but stops at every call: roughly 100 times slower or worse. |
 | Built-in coverage for lines, rewriting only for values | Lines come faster, but two systems have to agree on one recording. |
 
-Recommended: rewrite as files load. Decision: _open_
+Recommended: rewrite as files load. Decision (2026-12-20, Andrew): Rewrite each file as it loads (Babel).
 
 ### D2. When to rewrite TypeScript
 
@@ -52,7 +52,7 @@ Recommended: rewrite as files load. Decision: _open_
 | Before the runner compiles it, on the `.ts` source | Exact lines without source maps, but competes with each runner's own TS settings (decorators, path aliases, JSX). |
 | Ask users to compile to JS and test that | Least work for us, worst experience for users. |
 
-Recommended: after compile, with source maps. Decision: _open_
+Recommended: after compile, with source maps. Decision (2026-12-20, Andrew): Rewrite after the runner compiles, mapping back with source maps.
 
 ### D3. Which test runner first
 
@@ -62,7 +62,7 @@ Recommended: after compile, with source maps. Decision: _open_
 | Jest first | Most existing projects use it, but its transformer and worker setup is fiddlier for a first version. |
 | `node:test` first | No dependencies, but few TS projects use it. |
 
-Recommended: Vitest first. Decision: _open_
+Recommended: Vitest first. Decision (2026-12-20, Andrew): Vitest first, then Jest, then `node:test` and Mocha.
 
 ### D4. How a JS test is named
 
@@ -71,7 +71,7 @@ Recommended: Vitest first. Decision: _open_
 | **`file::describe block::test name`, like pytest node ids** | `tests/cart.test.ts::Cart::adds an item`. impact, refresh and the panel already split on `::`, so they work unchanged. |
 | Each runner's own format (`file > Cart > adds an item`) | Matches what runner output shows, but every tool needs a second parser. |
 
-Recommended: pytest-style. Decision: _open_
+Recommended: pytest-style. Decision (2026-12-20, Andrew): `file::describe::name`, like pytest.
 
 ### D5. Call order with async code
 
@@ -80,7 +80,7 @@ Recommended: pytest-style. Decision: _open_
 | **Follow each chain of awaits separately (`AsyncLocalStorage`), and record the result when the promise settles** | Every call gets the right caller, even under `Promise.all`, at a small cost per call. |
 | One shared call stack | Simpler and faster, but calls running at the same time get the wrong caller. |
 
-Recommended: follow each chain separately. Decision: _open_
+Recommended: follow each chain separately. Decision (2026-12-20, Andrew): Follow each chain of awaits with `AsyncLocalStorage`.
 
 ### D6. How a JS function is named in `graph.db`
 
@@ -89,7 +89,7 @@ Recommended: follow each chain separately. Decision: _open_
 | **Same `file:Name.name` shape, using the `.ts` path** | `src/cart.ts:Cart.addItem`. File-level code is `<module>`. An arrow function takes its variable's name (`const total = () => ...` is `total`). Nested functions are `outer.inner`. Nameless ones are `<anonymous:42>`, by line, which changes when code above it moves. |
 | Also add the column (`src/cart.ts:Cart.addItem@12:3`) | Never ambiguous, but keys change whenever code above them moves, which breaks matching between recordings. |
 
-Recommended: same shape as Python. Decision: _open_
+Recommended: same shape as Python. Decision (2026-12-20, Andrew): Same `file:Name.name` shape as Python, using the `.ts` path.
 
 ### D7. One `graph.db` layout for both languages
 
@@ -98,7 +98,7 @@ Recommended: same shape as Python. Decision: _open_
 | **Same tables, plus `language` in meta; one recording per language** | No query changes. A project with both Python and TS folders gets one `.repomap` per folder. |
 | A `language` column on dots and tests, for mixed recordings | One graph across both languages, but every query needs a language filter. It can be added later without breaking the first option. |
 
-Recommended: same tables. Decision: _open_
+Recommended: same tables. Decision (2026-12-20, Andrew): Same tables, plus `language` in meta; one recording per language.
 
 ### D8. How values are written down
 
@@ -107,7 +107,7 @@ Recommended: same tables. Decision: _open_
 | **Node's `util.inspect` for the text; class name or `typeof` for the type** | Handles objects that refer to each other, `Map`, `Set`, `BigInt` and class names. Text is cut to 300 characters. Uses the same summary flags as Python (empty, zero, negative, NaN, edge whitespace) plus `undefined`. A promise shows the value it settled to. |
 | `JSON.stringify` | Simple, but fails on objects that refer to each other, and loses `Map`, `Set`, `BigInt` and class names. |
 
-Recommended: `util.inspect`. Decision: _open_
+Recommended: `util.inspect`. Decision (2026-12-20, Andrew): `util.inspect`.
 
 ### D9. Reading TS source for code no test runs
 
@@ -119,7 +119,7 @@ This is the fallback layer. Recorded calls stay the source of truth.
 | tree-sitter | Fast, and one tool for future languages, but it only reads text, so it can't tell which `save()` is meant. |
 | Babel's parser plus our own name lookup | Mirrors `static.py`, but repeats work TypeScript already does. |
 
-Recommended: TypeScript compiler API. Decision: _open_
+Recommended: TypeScript compiler API. Decision (2026-12-20, Andrew): TypeScript compiler API.
 
 ### D10. How it is installed
 
@@ -129,7 +129,7 @@ Recommended: TypeScript compiler API. Decision: _open_
 | A separate npm package with its own CLI, ported to TS | JS developers wouldn't need Python, but there are two CLIs to keep equal, and the port is large. |
 | The first option now, plus a thin npm wrapper later (`npx repomap`) | The wrapper installs and calls the Python CLI. It can be added any time after the first option. |
 
-Recommended: inside the pip package. Decision: _open_
+Recommended: inside the pip package. Decision (2026-12-20, Andrew): Ship the JS parts inside the pip package (an npm wrapper can follow later).
 
 ### D11. How the VS Code extension knows the language
 
@@ -138,7 +138,7 @@ Recommended: inside the pip package. Decision: _open_
 | **Read the language from the recording, and move language rules into the CLI** | The CLI says the language and which functions in a file can be called. That replaces the Python regex in `calls.ts`. |
 | Guess from the files that are open | No CLI change, but each language's rules live in both the extension and the CLI. |
 
-Recommended: read it from the recording. Decision: _open_
+Recommended: read it from the recording. Decision (2026-12-20, Andrew): Read the language from the recording; language rules move into the CLI.
 
 ### D12. How `repomap call` runs a JS function
 
@@ -149,7 +149,7 @@ Recommended: read it from the recording. Decision: _open_
 
 `call --from` can swap arguments in the recording call the rewriter already adds at every function's start. That also works for closures, which the Python version refuses.
 
-Recommended: the project's own runner. Decision: _open_
+Recommended: the project's own runner. Decision (2026-12-20, Andrew): A temporary test file run with the project's own runner.
 
 ## React
 
@@ -194,7 +194,7 @@ What changes in recording:
 | Plain call tree only | No extra work, but components show up under the test instead of their parent, with no state and no re-render reasons. |
 | A separate component view beside the call view | A clear split, but two panels to keep in step and to look between. |
 
-Recommended: merged. Decision: _open_
+Recommended: merged. Decision (2026-12-20, Andrew): Components as React sees them, merged with the calls.
 
 ### D14. Where React tests are recorded first
 
@@ -204,7 +204,7 @@ Recommended: merged. Decision: _open_
 | Also real-browser tests (Vitest browser mode, Playwright component tests) | The code runs in a browser page, so the recorder has to send its data out of the page. A good second step. |
 | Also the whole running app (end-to-end tests, the dev server) | Records real user sessions, but needs the dev server rewritten and data streamed out. A project of its own. |
 
-Recommended: fake-DOM tests first. Decision: _open_
+Recommended: fake-DOM tests first. Decision (2026-12-20, Andrew): Fake-DOM tests (jsdom, happy-dom) under Vitest and Jest first.
 
 ### D15. Which React setups first
 
@@ -213,7 +213,7 @@ Recommended: fake-DOM tests first. Decision: _open_
 | **Plain React (Vite or Jest setups), React 18 and 19; Next.js after** | Plain client components cover most component tests and keep the first version small. |
 | Next.js first | The most popular framework, but server components render on the server in a separate step, which makes for a much harder start. |
 
-Recommended: plain React first. Decision: _open_
+Recommended: plain React first. Decision (2026-12-20, Andrew): Plain React 18 and 19 first; Next.js after.
 
 ## Smaller calls (made unless someone objects)
 
