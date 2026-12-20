@@ -1,0 +1,140 @@
+// The rewriter: compiled TypeScript goes in, code that reports to the recorder comes out, and every key and line it
+// reports is the original .ts file's (docs/typescript-design.md, D1, D2, D6).
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { transformSync } from "esbuild";
+import { GLOBAL, instrument } from "../../src/repomap/_plugin/js/instrument.mjs";
+import { Recorder } from "../../src/repomap/_plugin/js/recorder.mjs";
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+// a package folder that exists only on paper: the rewritten modules are written to a temporary folder
+const PACKAGE = path.resolve(HERE, "project", "src", "pkg");
+
+/** Compile TypeScript the way a test runner does (esbuild, with a source map), rewrite it, and load it as a module
+ *  whose calls go to a fresh recorder. Returns [module exports, recorder]. */
+async function load(source, file = "mod.ts") {
+  const filename = path.join(PACKAGE, file);
+  const compiled = transformSync(source, { loader: "ts", format: "esm", sourcemap: "external", sourcefile: filename });
+  const map = JSON.parse(compiled.map);
+  map.sources = [filename];
+  const rewritten = instrument(compiled.code, { filename, map, packageRoot: PACKAGE });
+  const folder = mkdtempSync(path.join(tmpdir(), "repomap-instrument-"));
+  const out = path.join(folder, file.replace(/\.ts$/, ".mjs"));
+  writeFileSync(out, rewritten.code);
+  const recorder = new Recorder("pkg");
+  globalThis[GLOBAL] = recorder;
+  const loaded = await import(pathToFileURL(out).href);
+  return [loaded, recorder, rewritten];
+}
+
+/** The function keys one test called, in order. */
+function keysCalled(recorder, id) {
+  return recorder.output().calls[id].rows.map(row => row[3]);
+}
+
+test("functions, methods, arrows and nested functions get D6 keys", async () => {
+  // these keys join the recording to the source reader and to impact, so they must be the names a reader expects
+  const [mod, recorder] = await load([
+    "export class Cart {",                          // 1
+    "  constructor(public size = 0) {}",            // 2
+    "  add(qty: number) { this.size += qty; }",     // 3
+    "}",                                            // 4
+    "export const half = (amount: number) => amount / 2;", // 5
+    "export function outer(value: number) {",       // 6
+    "  function inner(x: number) { return x + 1; }", // 7
+    "  return [value].map(item => inner(item))[0];", // 8
+    "}",                                            // 9
+  ].join("\n"));
+
+  recorder.beginTest("t::names");
+  new mod.Cart().add(2);
+  mod.half(4);
+  mod.outer(1);
+  recorder.endTest("pass");
+
+  assert.deepEqual(keysCalled(recorder, "t::names"), [
+    "pkg/mod.ts:Cart.constructor", "pkg/mod.ts:Cart.add", "pkg/mod.ts:half", "pkg/mod.ts:outer",
+    "pkg/mod.ts:outer.<anonymous:8>", "pkg/mod.ts:outer.inner"]);
+});
+
+test("lines are the .ts file's lines, not the compiled file's", async () => {
+  // impact maps a changed .ts line to the tests that ran it; esbuild drops the type-only lines, so they differ
+  const [mod, recorder] = await load([
+    "interface Options {",           // 1
+    "  rate: number;",               // 2
+    "}",                             // 3
+    "type Region = string;",         // 4
+    "export function tax(amount: number, region: Region): number {", // 5
+    "  const rate = region === 'NY' ? 0.04 : 0;",                     // 6
+    "  return amount * rate;",                                        // 7
+    "}",                                                              // 8
+  ].join("\n"));
+
+  recorder.beginTest("t::lines");
+  assert.equal(mod.tax(100, "NY"), 4);
+  recorder.endTest("pass");
+
+  const lines = recorder.output().tests["t::lines"].lines;
+  assert.ok(lines.includes("pkg/mod.ts:6") && lines.includes("pkg/mod.ts:7"), lines.join(" "));
+  assert.equal(recorder.output().functions["pkg/mod.ts:tax"].first, 5);
+});
+
+test("arguments are recorded by name, destructured ones by each name they bind", async () => {
+  // the Flow panel shows each argument's value under its name
+  const [mod, recorder] = await load(
+    "export function place({ sku, qty }: { sku: string; qty: number }, ...notes: string[]) { return qty; }\n");
+  recorder.beginTest("t::args");
+  mod.place({ sku: "pen", qty: 2 }, "gift");
+  recorder.endTest("pass");
+  const row = recorder.output().calls["t::args"].rows[0];
+  assert.deepEqual(Object.keys(row[4]), ["sku", "qty", "notes"]);
+  assert.equal(row[4].notes.repr, "[ 'gift' ]");
+});
+
+test("rewritten code behaves the same: this, arguments, defaults, throws and async results", async () => {
+  // the rewriter moves each body into an arrow function; nothing a test can see may change
+  const [mod, recorder] = await load([
+    "export class Counter { count = 1; bump(by = 2) { this.count += by; return arguments.length; } }",
+    "export function fail(): never { throw new TypeError('bad'); }",
+    "export async function later(value: number) { await new Promise(r => setTimeout(r, 1)); return value * 2; }",
+  ].join("\n"));
+  recorder.beginTest("t::same");
+  const counter = new mod.Counter();
+  assert.equal(counter.bump(), 0);
+  assert.equal(counter.count, 3);
+  assert.throws(() => mod.fail(), TypeError);
+  assert.equal(await mod.later(21), 42);
+  recorder.endTest("pass");
+  const rows = recorder.output().calls["t::same"].rows;
+  assert.equal(rows.find(row => row[3].endsWith(":fail"))[6], "TypeError");
+  assert.deepEqual(rows.find(row => row[3].endsWith(":later"))[5], { type: "number", repr: "42" });
+});
+
+test("generators are left as they are", async () => {
+  // an arrow function can't yield, so a generator isn't wrapped; it still runs
+  const [mod, recorder] = await load("export function* count() { yield 1; yield 2; }\n");
+  recorder.beginTest("t::gen");
+  assert.deepEqual([...mod.count()], [1, 2]);
+  recorder.endTest("pass");
+  assert.deepEqual(recorder.output().calls["t::gen"].rows, []);
+});
+
+test("files outside the package are not rewritten", () => {
+  // node_modules and test files must run untouched (and fast)
+  const outside = path.join(PACKAGE, "..", "..", "tests", "a.test.js");
+  assert.equal(instrument("export const x = 1;\n", { filename: outside, map: null, packageRoot: PACKAGE }), null);
+});
+
+test("without a recorder, rewritten code still runs", async () => {
+  // a rewritten file loaded outside a recording (a stray import) must not crash
+  const [, , rewritten] = await load("export const one = () => 1;\n");
+  delete globalThis[GLOBAL];
+  const folder = mkdtempSync(path.join(tmpdir(), "repomap-bare-"));
+  writeFileSync(path.join(folder, "bare.mjs"), rewritten.code);
+  const bare = await import(pathToFileURL(path.join(folder, "bare.mjs")).href);
+  assert.equal(bare.one(), 1);
+});
