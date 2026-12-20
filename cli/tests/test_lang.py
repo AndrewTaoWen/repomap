@@ -1,0 +1,93 @@
+"""The language seam: the parts of repomap that depend on the project's language go through an adapter, and a
+recording that doesn't name its language is read as Python, so every existing recording keeps working."""
+import sys
+
+import pytest
+
+from repomap import cli, lang
+from repomap.lang import python
+
+
+def test_a_recording_without_a_language_uses_the_python_adapter():
+    """Recordings made before languages were told apart say nothing about language; they must still be Python."""
+    assert lang.for_recording({}) is python
+    assert lang.for_recording({"language": "python"}) is python
+
+
+def test_an_unknown_language_stops_with_a_clear_message():
+    """A recording from a newer repomap (say, a language this version lacks) must stop and say why, not crash."""
+    with pytest.raises(SystemExit, match="'cobol'"):
+        lang.for_recording({"language": "cobol"})
+
+
+def test_the_pytest_command_is_built_by_the_adapter(tmp_path):
+    """The CLI's traced_pytest gives exactly what the Python adapter builds: pytest with the tracer plugin, the
+    recording's own pytest arguments, then the tests to run."""
+    memory = {"package": str(tmp_path / "src" / "pkg"), "python": sys.executable, "pytest_args": ["-x"]}
+    command, env = cli.traced_pytest(memory, ["tests/test_a.py"], tmp_path / "map.json", plugin="repomap_replay")
+
+    assert command == python.traced_test_command(memory, ["tests/test_a.py"], tmp_path / "map.json",
+                                                 plugin="repomap_replay")[0]
+    assert command[:3] == [sys.executable, "-m", "pytest"]
+    assert command[command.index("repomap_trace") + 1:] == ["-p", "repomap_replay", "-x", "tests/test_a.py"]
+    assert env["REPOMAP_OUT"] == str(tmp_path / "map.json")
+    assert str(python.PLUGIN) in env["PYTHONPATH"]
+
+
+def test_source_files_are_the_package_python_files_sorted(tmp_path):
+    """Only .py files inside the package count as its source, in a stable order."""
+    package = tmp_path / "pkg"
+    (package / "sub").mkdir(parents=True)
+    for name in ("b.py", "a.py", "sub/c.py", "notes.txt"):
+        (package / name).write_text("")
+
+    assert [path.removeprefix(str(package) + "/") for path in python.source_files(package)] == \
+        ["a.py", "b.py", "sub/c.py"]
+
+
+def test_parse_error_gives_the_line_and_reason(tmp_path):
+    """A file that doesn't parse reports its line, so refresh can say where it broke; a good file reports nothing."""
+    good, bad = tmp_path / "good.py", tmp_path / "bad.py"
+    good.write_text("x = 1\n")
+    bad.write_text("x = 1\ndef broken(:\n")
+
+    assert python.parse_error(good) is None
+    line, message = python.parse_error(bad)
+    assert line == 2 and message
+
+
+def test_could_not_run_tells_failing_tests_apart_from_a_broken_run():
+    """Failing tests still ran, so they are fine; a collection error (pytest exit 2) is not, and its error lines are
+    what the user needs to see."""
+    assert python.could_not_run(0, "") is None
+    assert python.could_not_run(1, "1 failed") is None
+    assert python.could_not_run(5, "no tests ran") is None
+    assert python.could_not_run(2, "collecting...\nERROR tests/test_a.py\nE   ImportError: no x\n") == \
+        ["ERROR tests/test_a.py", "E   ImportError: no x"]
+
+
+def test_check_source_names_the_broken_file_and_line(tmp_path, monkeypatch):
+    """refresh stops before tracing when a changed file doesn't parse, and the message keeps its old shape
+    ('path:LINE is not valid Python (reason)'), which users and tests already rely on."""
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "pkg").mkdir()
+    (tmp_path / "pkg" / "mod.py").write_text("def broken(:\n")
+    memory = {"package": "pkg", "hashes": {}}
+
+    with pytest.raises(SystemExit, match=r"pkg/mod.py:1 is not valid Python \("):
+        cli.check_source(memory)
+
+
+def test_guess_package_and_interpreter(tmp_path, monkeypatch):
+    """With one package under src/ and a .venv, both are found; with none, guess_package says so instead of guessing."""
+    monkeypatch.chdir(tmp_path)
+    assert python.guess_package() is None
+    assert python.guess_interpreter() == sys.executable
+
+    (tmp_path / "src" / "pkg").mkdir(parents=True)
+    (tmp_path / "src" / "pkg" / "__init__.py").write_text("")
+    (tmp_path / ".venv" / "bin").mkdir(parents=True)
+    (tmp_path / ".venv" / "bin" / "python").write_text("")
+
+    assert python.guess_package() == "src/pkg"
+    assert python.guess_interpreter() == str(tmp_path / ".venv" / "bin" / "python")
