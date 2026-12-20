@@ -1,0 +1,268 @@
+// The source reader for JS/TS (docs/typescript-design.md, D9): reads the package's files with TypeScript's compiler
+// API and lists its dots (modules, classes, functions) and arrows (calls, imports, subclasses), in the same JSON
+// shape as the Python reader (repomap/static.py). It is the graph's fallback layer: the calls the tests were seen
+// making stay the source of truth, and these arrows fill in code no test runs.
+//
+// Calls are resolved with TypeScript's type checker, so 'cart.add(...)' points at Cart.add because 'cart' is a Cart,
+// not because some function is called 'add'. The checker runs without the standard library ('noLib'): repomap only
+// needs to resolve the package's own functions, and leaving it out keeps the reader fast.
+// TypeScript 6 is bundled in (repomap-reader.mjs), so the reader works the same whatever TypeScript, if any, the
+// project uses.
+//
+// Function keys follow D6 and match the rewriter's (naming.mjs) exactly, so source-read and recorded arrows line up.
+import ts from "typescript";
+import { readdirSync, statSync } from "node:fs";
+import path from "node:path";
+
+const SOURCE = /\.(ts|tsx|mts|cts|js|jsx|mjs|cjs)$/;
+const NOT_SOURCE_FOLDERS = new Set(["node_modules", "dist", "build", "coverage", "__tests__", ".repomap"]);
+const MODULE_LEVEL = "<module>";
+
+/** Whether a file is package source: JS/TS, not a type declaration, not a test. Same rule as lang/javascript.py. */
+export function isSource(file) {
+  const name = path.basename(file);
+  return SOURCE.test(name) && !name.endsWith(".d.ts") && !name.includes(".test.") && !name.includes(".spec.");
+}
+
+/** Every source file under a folder, sorted. */
+export function sourceFiles(folder) {
+  const found = [];
+  for (const entry of readdirSync(folder).sort()) {
+    const full = path.join(folder, entry);
+    if (statSync(full).isDirectory()) {
+      if (!NOT_SOURCE_FOLDERS.has(entry)) found.push(...sourceFiles(full));
+    } else if (isSource(full)) {
+      found.push(full);
+    }
+  }
+  return found;
+}
+
+/** Dots and arrows for the package at 'packageRoot'; with 'only', just for those files (relative keys such as
+ *  'shopkit/cart.ts'), though calls into the rest of the package still resolve. */
+export function extractStatic(packageRoot, only = null) {
+  const root = path.resolve(packageRoot);
+  const base = path.dirname(root);
+  const files = sourceFiles(root);
+  const program = ts.createProgram(files, {
+    allowJs: true, noLib: true, noEmit: true, skipLibCheck: true, target: ts.ScriptTarget.ESNext,
+    module: ts.ModuleKind.ESNext, moduleResolution: ts.ModuleResolutionKind.Bundler, jsx: ts.JsxEmit.Preserve,
+    types: [],
+  });
+  const checker = program.getTypeChecker();
+  const relative = file => path.relative(base, file).split(path.sep).join("/");
+  const inPackage = file => path.resolve(file).startsWith(root + path.sep);
+
+  const dots = [];
+  const listed = new Set();  // keys already in 'dots'
+  const arrows = new Set();
+  const errors = [];
+  const keys = new Map(); // declaration node -> its key, filled as files are walked and on demand
+
+  /** The key of a function or class declaration anywhere in the package. */
+  const keyOf = node => {
+    if (!keys.has(node)) keys.set(node, `${relative(node.getSourceFile().fileName)}:${qualifiedName(node)}`);
+    return keys.get(node);
+  };
+
+  for (const sourceFile of program.getSourceFiles()) {
+    const file = sourceFile.fileName;
+    if (!inPackage(file)) continue;
+    const rel = relative(file);
+    if (only && !only.includes(rel)) continue;
+    if (sourceFile.parseDiagnostics?.length) {
+      const first = sourceFile.parseDiagnostics[0];
+      const { line } = sourceFile.getLineAndCharacterOfPosition(first.start ?? 0);
+      errors.push(`${rel}:${line + 1}: ${ts.flattenDiagnosticMessageText(first.messageText, " ")}`);
+    }
+
+    const lines = sourceFile.getLineAndCharacterOfPosition(sourceFile.end).line + 1;
+    dots.push({ key: rel, kind: "module", parent: null, start: 1, end: lines });
+    dots.push({ key: `${rel}:${MODULE_LEVEL}`, kind: "module_level", parent: rel, start: 1, end: 1 });
+
+    const lineOf = position => sourceFile.getLineAndCharacterOfPosition(position).line + 1;
+
+    const visit = (node, owner, parent) => {
+      let nextOwner = owner;
+      let nextParent = parent;
+
+      if (isFunctionLike(node) || ts.isClassLike(node)) {
+        const key = keyOf(node);
+
+        // two nameless callbacks on one line share a key (D6); the first one stands for both
+        if (!listed.has(key)) {
+          listed.add(key);
+          dots.push({ key, kind: ts.isClassLike(node) ? "class" : "function", parent,
+                      start: lineOf(node.getStart(sourceFile)), end: lineOf(node.end) });
+        }
+        nextParent = key;
+        if (isFunctionLike(node)) nextOwner = key;
+
+        // a subclass points at its base class, when the base is in the package
+        if (ts.isClassLike(node)) {
+          for (const clause of node.heritageClauses ?? []) {
+            if (clause.token !== ts.SyntaxKind.ExtendsKeyword) continue;
+            for (const type of clause.types) {
+              const target = declarationOf(checker, type.expression);
+              if (target && ts.isClassLike(target) && inPackage(target.getSourceFile().fileName)) {
+                arrows.add([key, keyOf(target), "inherits"]);
+              }
+            }
+          }
+        }
+      }
+
+      // imports: module -> module, inside the package
+      if ((ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) && node.moduleSpecifier) {
+        const target = checker.getSymbolAtLocation(node.moduleSpecifier)?.valueDeclaration;
+        if (target && ts.isSourceFile(target) && inPackage(target.fileName)) {
+          arrows.add([rel, relative(target.fileName), "imports"]);
+        }
+      }
+
+      // calls and 'new', resolved by the checker to a declaration in the package
+      if (ts.isCallExpression(node) || ts.isNewExpression(node)) {
+        const target = callTarget(checker, node);
+        if (target && inPackage(target.getSourceFile().fileName)) arrows.add([owner, keyOf(target), "calls"]);
+      }
+
+      ts.forEachChild(node, child => visit(child, nextOwner, nextParent));
+    };
+    ts.forEachChild(sourceFile, child => visit(child, `${rel}:${MODULE_LEVEL}`, rel));
+  }
+
+  const sorted = [...new Set([...arrows].map(arrow => JSON.stringify(arrow)))].map(text => JSON.parse(text)).sort();
+  return { dots, arrows: sorted, unresolved: [], errors };
+}
+
+// ---------- what a call points at ----------
+
+function isFunctionLike(node) {
+  return ts.isFunctionDeclaration(node) || ts.isFunctionExpression(node) || ts.isArrowFunction(node) ||
+    ts.isMethodDeclaration(node) || ts.isConstructorDeclaration(node) || ts.isGetAccessorDeclaration(node) ||
+    ts.isSetAccessorDeclaration(node);
+}
+
+/** The declaration an expression's symbol stands for, following imports and re-exports. */
+function declarationOf(checker, expression) {
+  let symbol = checker.getSymbolAtLocation(ts.isPropertyAccessExpression(expression) ? expression.name : expression);
+  if (symbol && symbol.flags & ts.SymbolFlags.Alias) symbol = checker.getAliasedSymbol(symbol);
+  return symbol?.valueDeclaration ?? symbol?.declarations?.[0] ?? null;
+}
+
+/** The function a call runs: a function, a method, a stored arrow, or for 'new' the class's constructor (the class
+ *  itself when it declares none). */
+function callTarget(checker, call) {
+  let declaration = declarationOf(checker, call.expression);
+  if (!declaration) return null;
+  if (ts.isVariableDeclaration(declaration) || ts.isPropertyDeclaration(declaration) ||
+      ts.isPropertyAssignment(declaration)) {
+    declaration = declaration.initializer && unwrap(declaration.initializer);
+  }
+  if (!declaration) return null;
+  if (ts.isClassLike(declaration)) {
+    if (!ts.isNewExpression(call)) return null;
+    return declaration.members.find(member => ts.isConstructorDeclaration(member) && member.body) ?? declaration;
+  }
+  return isFunctionLike(declaration) && declaration.body ? declaration : null;
+}
+
+/** An expression without the parentheses and type-only wrappers the compiler removes: '(x => x) as F' is the arrow. */
+function unwrap(node) {
+  while (ts.isParenthesizedExpression(node) || ts.isAsExpression(node) || ts.isSatisfiesExpression(node) ||
+         ts.isTypeAssertionExpression(node) || ts.isNonNullExpression(node)) {
+    node = node.expression;
+  }
+  return node;
+}
+
+/** The node a wrapped expression sits in, skipping the wrappers 'unwrap' skips. */
+function outerParent(node) {
+  let parent = node.parent;
+  while (parent && (ts.isParenthesizedExpression(parent) || ts.isAsExpression(parent) ||
+         ts.isSatisfiesExpression(parent) || ts.isTypeAssertionExpression(parent) || ts.isNonNullExpression(parent))) {
+    node = parent;
+    parent = parent.parent;
+  }
+  return [parent, node];
+}
+
+// ---------- names (D6), kept in step with naming.mjs ----------
+
+function propertyName(name) {
+  if (!name) return null;
+  if (ts.isIdentifier(name) || ts.isPrivateIdentifier(name)) return name.text;
+  if (ts.isStringLiteral(name) || ts.isNumericLiteral(name)) return name.text;
+  return null;
+}
+
+function hasDefaultModifier(node) {
+  return (ts.getModifiers?.(node) ?? node.modifiers ?? []).some(modifier => modifier.kind === ts.SyntaxKind.DefaultKeyword);
+}
+
+/** The name a function's or class's own syntax gives it, or null for a nameless one. */
+function ownName(node) {
+  if (ts.isConstructorDeclaration(node)) return "constructor";
+  if ((ts.isFunctionDeclaration(node) || ts.isFunctionExpression(node) || ts.isClassLike(node)) && node.name) {
+    return node.name.text;
+  }
+  if (ts.isMethodDeclaration(node) || ts.isGetAccessorDeclaration(node) || ts.isSetAccessorDeclaration(node)) {
+    return propertyName(node.name);
+  }
+  if ((ts.isFunctionDeclaration(node) || ts.isClassDeclaration(node)) && hasDefaultModifier(node)) return "default";
+
+  const [parent, self] = outerParent(node);
+  if (!parent) return null;
+  if (ts.isVariableDeclaration(parent) && ts.isIdentifier(parent.name) && parent.initializer === self) {
+    return parent.name.text;
+  }
+  if ((ts.isPropertyAssignment(parent) || ts.isPropertyDeclaration(parent)) && parent.initializer === self) {
+    return propertyName(parent.name);
+  }
+  if (ts.isBinaryExpression(parent) && parent.operatorToken.kind === ts.SyntaxKind.EqualsToken && parent.right === self) {
+    if (ts.isIdentifier(parent.left)) return parent.left.text;
+    if (ts.isPropertyAccessExpression(parent.left)) return parent.left.name.text;
+  }
+  if (ts.isExportAssignment(parent)) return "default";
+  return null;
+}
+
+/** The class a method or class field belongs to: its name, the variable it is stored in, or '<class>'. */
+function className(classNode) {
+  if (classNode.name) return classNode.name.text;
+  const [holder] = outerParent(classNode);
+  if (holder && ts.isVariableDeclaration(holder) && ts.isIdentifier(holder.name)) return holder.name.text;
+  return "<class>";
+}
+
+function isMember(node) {
+  if (ts.isMethodDeclaration(node) || ts.isConstructorDeclaration(node) || ts.isGetAccessorDeclaration(node) ||
+      ts.isSetAccessorDeclaration(node)) {
+    return ts.isClassLike(node.parent);
+  }
+  const [parent] = outerParent(node);
+  return Boolean(parent && ts.isPropertyDeclaration(parent) && ts.isClassLike(parent.parent));
+}
+
+/** 'Cart.add', 'outer.inner', 'outer.<anonymous:8>': the names of the functions around a node, then its own. */
+export function qualifiedName(node) {
+  const sourceFile = node.getSourceFile();
+  const line = sourceFile.getLineAndCharacterOfPosition(node.getStart(sourceFile)).line + 1;
+  const parts = [ownName(node) ?? `<anonymous:${line}>`];
+
+  if (isMember(node)) {
+    const [parent] = outerParent(node);
+    const classNode = ts.isClassLike(node.parent) ? node.parent : parent.parent;
+    parts.unshift(className(classNode));
+  }
+
+  // the nearest function around it gives the rest of the name ('outer.inner'); classes add theirs only through
+  // their methods, as in the rewriter
+  for (let around = node.parent; around; around = around.parent) {
+    if (isFunctionLike(around)) {
+      parts.unshift(qualifiedName(around));
+      break;
+    }
+  }
+  return parts.join(".");
+}

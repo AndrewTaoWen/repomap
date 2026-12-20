@@ -1,9 +1,11 @@
-// Builds src/repomap/_plugin/js/repomap-js.mjs: the JS parts of repomap and their dependencies (Babel, trace-mapping)
-// in one file, shipped inside the pip package (docs/typescript-design.md, D10). Run it after changing any file in
-// _plugin/js; a test checks the shipped file matches its sources.
+// Builds the JS parts of repomap and their dependencies into two files shipped inside the pip package
+// (docs/typescript-design.md, D10):
+//   repomap-js.mjs       the recorder and rewriter that run inside test processes (with Babel and trace-mapping)
+//   repomap-reader.mjs   the TypeScript source reader (with the TypeScript compiler), run once per graph update
+// Run it after changing any file in _plugin/js; a test checks the shipped files match their sources.
 //
-//   npm ci && node scripts/bundle-js.mjs           write the bundle
-//   node scripts/bundle-js.mjs --check              exit 1 if the shipped bundle is out of date
+//   npm ci && node scripts/bundle-js.mjs           write the bundles
+//   node scripts/bundle-js.mjs --check              exit 1 if a shipped bundle is out of date
 import { build } from "esbuild";
 import { readFileSync } from "node:fs";
 import path from "node:path";
@@ -11,15 +13,24 @@ import { fileURLToPath } from "node:url";
 
 const CLI = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const FOLDER = path.join(CLI, "src", "repomap", "_plugin", "js");
-const BUNDLE = path.join(FOLDER, "repomap-js.mjs");
 
-const OPTIONS = {
-  entryPoints: [path.join(FOLDER, "index.mjs")],
+// each bundle: the file it starts from, and the file it writes. The reader is minified: it is almost all TypeScript's
+// own code, and minifying takes it from about 10 MB to about 4 MB.
+const BUNDLES = [
+  { entry: "index.mjs", out: "repomap-js.mjs", minify: false },
+  { entry: "reader.mjs", out: "repomap-reader.mjs", minify: true, needsFilename: true },
+];
+
+// TypeScript's CommonJS code also reads __filename and __dirname, which ES modules don't have
+const FILENAME_SHIM = "\nimport { fileURLToPath as __repomapFileURLToPath } from 'node:url';\n" +
+  "const __filename = __repomapFileURLToPath(import.meta.url);\n" +
+  "const __dirname = __repomapFileURLToPath(new URL('.', import.meta.url));";
+
+const SHARED = {
   bundle: true,
   platform: "node",
   format: "esm",
   target: "node20.6",
-  minify: false,
   legalComments: "eof",
   banner: {
     // Babel's CommonJS code calls require(); give the ES module one
@@ -30,15 +41,27 @@ const OPTIONS = {
   logLevel: "warning",
 };
 
-if (process.argv.includes("--check")) {
-  const fresh = await build({ ...OPTIONS, write: false });
-  const shipped = readFileSync(BUNDLE, "utf8");
-  if (fresh.outputFiles[0].text !== shipped) {
-    console.error("repomap-js.mjs is out of date: run 'node scripts/bundle-js.mjs' in cli/.");
-    process.exit(1);
+const checking = process.argv.includes("--check");
+let outOfDate = false;
+
+for (const bundle of BUNDLES) {
+  const banner = { js: SHARED.banner.js + (bundle.needsFilename ? FILENAME_SHIM : "") };
+  const options = { ...SHARED, banner, entryPoints: [path.join(FOLDER, bundle.entry)], minify: bundle.minify };
+  const outfile = path.join(FOLDER, bundle.out);
+
+  if (checking) {
+    // build in memory and compare with the shipped file
+    const fresh = await build({ ...options, write: false });
+    if (fresh.outputFiles[0].text !== readFileSync(outfile, "utf8")) {
+      console.error(`${bundle.out} is out of date: run 'node scripts/bundle-js.mjs' in cli/.`);
+      outOfDate = true;
+    } else {
+      console.log(`${bundle.out} is up to date.`);
+    }
+  } else {
+    await build({ ...options, outfile });
+    console.log(`Wrote ${path.relative(CLI, outfile)}`);
   }
-  console.log("repomap-js.mjs is up to date.");
-} else {
-  await build({ ...OPTIONS, outfile: BUNDLE });
-  console.log(`Wrote ${path.relative(CLI, BUNDLE)}`);
 }
+
+if (outOfDate) process.exit(1);

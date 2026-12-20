@@ -6,7 +6,7 @@ project's own config (if it has one) and adds three things: the rewriting plugin
 when each test starts and ends, and a global setup that merges what each test file recorded into one file. The
 files live inside the project, so 'vitest' and the project's own packages resolve from its node_modules.
 """
-import json, os, shutil
+import json, os, shutil, subprocess
 from pathlib import Path
 
 NAME = "javascript"
@@ -14,6 +14,7 @@ NAME = "javascript"
 # the bundle and the Vitest setup files shipped inside the pip package
 JS = Path(__file__).resolve().parents[1] / "_plugin" / "js"
 BUNDLE = JS / "repomap-js.mjs"
+READER = JS / "repomap-reader.mjs"  # the TypeScript source reader, a bundle of its own (it carries TypeScript)
 
 # the project's own source, as opposed to type declarations, tests and installed packages
 SOURCE_SUFFIXES = (".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs")
@@ -154,3 +155,19 @@ def guess_package():
 def guess_interpreter():
     """Node on PATH."""
     return shutil.which("node") or "node"
+
+
+def extract_static(package, files=None):
+    """The source layer of the code graph, read by the bundled TypeScript reader (_plugin/js/static.mjs): the same
+    dots and arrows the Python reader gives, for .ts and .js files. 'files' limits it to those file keys."""
+    script = ("const [, root, only] = process.argv;"
+              f"const {{ extractStatic }} = await import({json.dumps(READER.as_uri())});"
+              "process.stdout.write(JSON.stringify(extractStatic(root, only ? JSON.parse(only) : null)));")
+    command = [shutil.which("node") or "node", "--input-type=module", "-e", script, "--", str(Path(package).resolve()),
+               json.dumps(sorted(files)) if files is not None else ""]
+    found = subprocess.run(command, capture_output=True, text=True)
+    if found.returncode != 0:
+        raise SystemExit(f"Reading the TypeScript source failed:\n{found.stderr[-2000:]}")
+    extracted = json.loads(found.stdout)
+    extracted["arrows"] = [tuple(arrow) for arrow in extracted["arrows"]]
+    return extracted

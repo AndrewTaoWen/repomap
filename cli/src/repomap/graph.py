@@ -25,7 +25,7 @@ Values in test_calls come from the test suite and can contain fixture secrets. g
 import hashlib, json, re, sqlite3, time
 from pathlib import Path
 
-from . import lines, static
+from . import lang, lines
 
 DB = Path(".repomap/graph.db")
 CALL_KINDS = ("calls", "calls_by_name")
@@ -234,9 +234,10 @@ def build(package, memory, calls=None, path=DB, commit=None):
     if path.exists():
         path.unlink()
     db = connect(path)
+    adapter = lang.for_recording(memory)
     with db:
-        put_static(db, static.extract(package))
-        record_files(db, package)
+        put_static(db, adapter.extract_static(package))
+        record_files(db, package, adapter)
         put_runtime(db, memory, calls or {})
         # the language the tests are written in: a recording that doesn't say is Python
         set_meta(db, package=str(package), commit=commit or memory.get("commit") or "", built=str(time.time()),
@@ -249,23 +250,37 @@ def update_files(db, package, files, memory=None, calls=None):
     re-parsed for name resolution, but only these files' dots and arrows are replaced. With memory, also reload the
     runtime layer (cheap: it is a copy of memory.json)."""
     files = set(files)
+
+    # the recording says which language the package is in; without one, the graph built from it last time does
+    adapter = lang.for_recording(memory) if memory is not None else lang.for_name(language_of(db))
+
     with db:
         for file in files:  # dots the new source no longer has go; traced ones stay until the runtime layer drops them
             db.execute("DELETE FROM arrows WHERE source = 'static' AND file = ?", (file,))
             db.execute("DELETE FROM dots WHERE file = ? AND traced = 0", (file,))
-        put_static(db, static.extract(package, files=files))
-        record_files(db, package)
+        put_static(db, adapter.extract_static(package, files=files))
+        record_files(db, package, adapter)
         if memory is not None:
             put_runtime(db, memory, calls or {})
     return db
 
 
-def record_files(db, package):
+def language_of(db):
+    """The language graph.db was built for. Graphs built before languages were recorded are Python."""
+    row = db.execute("SELECT value FROM meta WHERE key = 'language'").fetchone()
+    return row[0] if row else "python"
+
+
+def source_hashes(package, adapter=lang.python):
+    """Each source file of the package, keyed like 'pkg/mod.py', with a hash of its content."""
     base = Path(package).resolve().parent
+    files = (Path(name) for name in adapter.source_files(Path(package).resolve()))
+    return {path.relative_to(base).as_posix(): _hash(path) for path in files if "__pycache__" not in path.parts}
+
+
+def record_files(db, package, adapter=lang.python):
     db.execute("DELETE FROM files")
-    db.executemany("INSERT INTO files VALUES(?, ?)",
-                   [(path.relative_to(base).as_posix(), _hash(path))
-                    for path in sorted(Path(package).resolve().rglob("*.py")) if "__pycache__" not in path.parts])
+    db.executemany("INSERT INTO files VALUES(?, ?)", sorted(source_hashes(package, adapter).items()))
 
 
 def set_meta(db, **values):
@@ -275,9 +290,7 @@ def set_meta(db, **values):
 def changed_files(db, package):
     """Files whose content differs from what the static layer was built from (added, edited or deleted)."""
     old = dict(db.execute("SELECT file, hash FROM files"))
-    base = Path(package).resolve().parent
-    now = {path.relative_to(base).as_posix(): _hash(path) for path in Path(package).resolve().rglob("*.py")
-           if "__pycache__" not in path.parts}
+    now = source_hashes(package, lang.for_name(language_of(db)))
     return sorted(file for file in old.keys() | now.keys() if old.get(file) != now.get(file))
 
 

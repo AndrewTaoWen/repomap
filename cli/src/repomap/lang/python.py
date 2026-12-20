@@ -83,3 +83,10 @@ def guess_interpreter():
                 return str(executable.absolute())
 
     return sys.executable
+
+
+def extract_static(package, files=None):
+    """The source layer of the code graph: dots and arrows read from the package's .py files (repomap.static)."""
+    from .. import static
+
+    return static.extract(package, files=files)
