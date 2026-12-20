@@ -52,8 +52,11 @@ def test_the_pip_package_includes_the_bundle():
 @pytest.mark.skipif(shutil.which("git") is None, reason="needs git")
 def test_a_built_wheel_contains_the_bundle_and_not_the_sources(tmp_path):
     """Only the bundle goes into the wheel: the separate .mjs sources and node_modules stay out."""
+    # build from a copy: building in place writes into cli/build, which the repository tracks
+    source = tmp_path / "source"
+    shutil.copytree(CLI, source, ignore=shutil.ignore_patterns("node_modules", "build", "*.egg-info", "__pycache__"))
     built = subprocess.run([sys.executable, "-m", "pip", "wheel", "--no-deps", "--no-build-isolation", "-q",
-                            "-w", str(tmp_path), str(CLI)], capture_output=True, text=True)
+                            "-w", str(tmp_path), str(source)], capture_output=True, text=True)
     if built.returncode:
         pytest.skip("couldn't build a wheel here: " + built.stderr[-300:])
     names = zipfile.ZipFile(next(tmp_path.glob("*.whl"))).namelist()
