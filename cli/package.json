@@ -2,7 +2,6 @@
   "name": "repomap-js",
   "private": true,
   "description": "Development dependencies for the JS/TS side of repomap (src/repomap/_plugin/js): the recorder that runs in test processes and the rewriter that calls it. Bundled into one file shipped inside the pip package (decision D10).",
-  "type": "module",
   "dependencies": {
     "@babel/core": "8.1.5",
     "@jridgewell/trace-mapping": "0.3.31"

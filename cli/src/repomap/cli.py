@@ -580,7 +580,34 @@ def build_graph(m):
     return graph.summary(db)
 
 
+def plan_javascript_record(a):
+    """The package folder and test paths for recording a JavaScript/TypeScript project. Stops, saying what to do,
+    for options that only work with pytest and when the package can't be found."""
+    adapter = lang.javascript
+    for option, given in (("-k", getattr(a, "keyword", None)), ("--pytest-args", getattr(a, "pytest_args", None)),
+                          ("--part-size", getattr(a, "part_size", None))):
+        if given:
+            sys.exit(f"{option} only works with Python projects for now.")
+    adapter.vitest_entry(Path("."))  # stops early, with what to do, when Vitest isn't installed
+
+    package = (a.package or "").rstrip("/") or adapter.guess_package()
+    if not package:
+        sys.exit("Pass --package: the folder with your code, e.g. src/mylib (or src).")
+    if not Path(package).is_dir() or not adapter.source_files(package):
+        sys.exit(f"--package {package} has no JavaScript or TypeScript files.")
+
+    paths = [a.tests] if isinstance(a.tests, str) else list(a.tests or [])
+    return package, paths
+
+
 def record(a):
+    language = getattr(a, "language", None) or lang.detect()
+    if language == lang.javascript.NAME:
+        package, paths = plan_javascript_record(a)
+        a.package = package
+        a.python = lang.javascript.guess_interpreter()
+        return record_planned(a, language, package, paths)
+
     check_python(a.python)
 
     # A package given on the command line is checked now; otherwise it comes from what the tests import (below).
@@ -609,8 +636,12 @@ def record(a):
         package = choose_package(collected)
         check_package(package)
     a.package = package
+    return record_planned(a, lang.python.NAME, package, paths)
 
-    m = dict(language=lang.DEFAULT, package=a.package.rstrip("/"), tests=paths[0] if len(paths) == 1 else paths,
+
+def record_planned(a, language, package, paths):
+    """Record once the language, package and test paths are known: trace the tests and save the memory."""
+    m = dict(language=language, package=a.package.rstrip("/"), tests=paths[0] if len(paths) == 1 else paths,
              python=a.python,
              commit=worktree_snapshot(),
              trace_opts=dict(steps=getattr(a, "steps", 500), values=not getattr(a, "no_values", False),
@@ -1645,6 +1676,9 @@ def main():
     r = sub.add_parser("record")
     r.add_argument("--package", default=None, help="the folder with your code, e.g. src/mypkg (default: the "
                    "package your tests import)")
+    r.add_argument("--language", choices=sorted(lang.ADAPTERS), default=None,
+                   help="the language the tests are in (default: javascript for a Vitest project with package.json "
+                        "and no Python project files, else python)")
     r.add_argument("--tests", nargs="+", default=None, metavar="PATH",
                    help="test folders, files or node ids to run (default: tests/ if there is one, else what pytest finds)")
     r.add_argument("-k", dest="keyword", metavar="EXPRESSION", help="only tests matching this pytest -k expression")

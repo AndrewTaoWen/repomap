@@ -91,3 +91,43 @@ def test_guess_package_and_interpreter(tmp_path, monkeypatch):
 
     assert python.guess_package() == "src/pkg"
     assert python.guess_interpreter() == str(tmp_path / ".venv" / "bin" / "python")
+
+
+def test_a_vitest_project_is_detected_as_javascript(tmp_path):
+    """With no --language, a folder whose package.json lists vitest (and has no Python project files) is recorded as
+    JavaScript; adding a pyproject.toml makes it Python, because mixed folders default to the existing behaviour."""
+    import json
+
+    (tmp_path / "package.json").write_text(json.dumps({"devDependencies": {"vitest": "5.1.2"}}))
+    assert lang.detect(tmp_path) == "javascript"
+
+    (tmp_path / "pyproject.toml").write_text("")
+    assert lang.detect(tmp_path) == "python"
+
+
+def test_javascript_source_files_leave_out_tests_types_and_installed_packages(tmp_path):
+    """Only the project's own code counts: not *.test.ts, *.d.ts, or anything under node_modules."""
+    from repomap.lang import javascript
+
+    package = tmp_path / "src" / "lib"
+    for name in ("a.ts", "b.tsx", "c.js", "a.test.ts", "types.d.ts", "notes.md", "node_modules/x/index.js"):
+        (package / name).parent.mkdir(parents=True, exist_ok=True)
+        (package / name).write_text("")
+
+    found = [path.removeprefix(str(package) + "/") for path in javascript.source_files(package)]
+    assert found == ["a.ts", "b.tsx", "c.js"]
+
+
+def test_javascript_package_guess(tmp_path, monkeypatch):
+    """One folder of code under src/ is the package; code directly in src/ makes src/ the package."""
+    from repomap.lang import javascript
+
+    monkeypatch.chdir(tmp_path)
+    assert javascript.guess_package() is None
+
+    (tmp_path / "src" / "shop").mkdir(parents=True)
+    (tmp_path / "src" / "shop" / "cart.ts").write_text("")
+    assert javascript.guess_package() == "src/shop"
+
+    (tmp_path / "src" / "index.ts").write_text("")
+    assert javascript.guess_package() == "src"
