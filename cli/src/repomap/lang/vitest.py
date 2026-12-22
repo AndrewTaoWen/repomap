@@ -13,6 +13,10 @@ from . import javascript
 
 NAME = "vitest"
 
+# how the one-test file 'repomap call' writes gets its test function
+CALL_IMPORT = 'import { test } from "vitest";\n'
+CALL_FUNCTION = "test"
+
 # the config file names Vitest looks for, in its own order
 VITEST_CONFIGS = ("vitest.config.ts", "vitest.config.mts", "vitest.config.js", "vitest.config.mjs",
                   "vite.config.ts", "vite.config.mts", "vite.config.js", "vite.config.mjs")
@@ -64,6 +68,8 @@ export default mergeConfig(resolved, {{
     root: {json.dumps(str(project.resolve()))},
     setupFiles: [{json.dumps(str((folder / "setup.mjs").resolve()))}],
     globalSetup: [{json.dumps(str((folder / "global.mjs").resolve()))}],
+    // 'repomap call' runs one test file in .repomap/call/, which the project's own 'include' may not reach
+    ...(process.env.REPOMAP_CALL_FILE ? {{ include: [".repomap/call/repomap-call.test.*"] }} : {{}}),
   }},
 }});
 """)

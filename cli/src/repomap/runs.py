@@ -15,6 +15,11 @@ Calling the same expression again replaces its run.
 installed Python command (a console script such as 'flask ...') inside one traced test, with sys.argv set to CMD, and
 saves it under 'run::CMD' with its exit code and the last of its output.
 
+In a TypeScript/JavaScript project the part before ':' is the source file ('src/shop/money.ts', or just 'money'), and
+after it a JavaScript expression that can use that file's exports and the package index's. repomap writes a one-test
+file into .repomap/call/ and runs it with the project's own test runner (Vitest, Jest, Mocha or node:test), so the
+project's TypeScript settings apply (docs/typescript-design.md, D12).
+
 Like calls.json, runs.json holds the values that went in and came back. It is local data, don't commit it.
 """
 import json, os, re, sys, tempfile, time
@@ -134,18 +139,39 @@ def save(runs):
     RUNS.write_text(json.dumps(runs, separators=(",", ":")))
 
 
-def _record(name, source, memory, trace, fail, **details):
-    """Trace a one-test file written from source (a template that takes result_path) and save the run as name."""
+def _record(name, source, memory, trace, fail, write_test=None, refuse=None, **details):
+    """Trace a one-test file and save the run as name. The file is written from source (a template that takes
+    result_path) into a scratch folder, or by write_test(result_path), which returns the file it wrote. fail is what
+    to say when the test never ran; the runner's own error lines are added to it. refuse(result) can stop with a
+    message before anything is saved."""
     with tempfile.TemporaryDirectory() as folder:
         result_path = os.path.join(folder, "result.json")
-        test_file = Path(folder) / "test_repomap_run.py"
-        test_file.write_text(source(result_path))
-        raw = trace(memory, [str(test_file)], Path(folder) / "map.json")
+        if write_test:
+            test_file = write_test(result_path)
+        else:
+            test_file = Path(folder) / "test_repomap_run.py"
+            test_file.write_text(source(result_path))
+
+        try:
+            # a runner whose own settings would skip a file in .repomap/call/ (Jest's 'roots') is told to take it
+            extra_env = {"REPOMAP_CALL_FILE": str(Path(test_file).resolve())} if write_test else None
+            raw = trace(memory, [str(test_file)], Path(folder) / "map.json", extra_env=extra_env)
+        finally:
+            if write_test:
+                test_file.unlink(missing_ok=True)
+
         try:
             result = json.loads(Path(result_path).read_text())
         except (OSError, ValueError):  # the test never ran, e.g. the module failed to import
-            sys.exit(fail)
-    recorded = next(iter(raw.get("calls", {}).values()), None) or {"steps": 0, "truncated": False, "rows": []}
+            why = [line.strip() for line in raw.get("output", "").splitlines() if "Error" in line][-4:]
+            sys.exit("\n".join([fail, *why]) if write_test else fail)
+    if refuse:
+        refuse(result)
+
+    # the run is the one test in the file (a runner that also ran other tests doesn't change which)
+    calls = raw.get("calls", {})
+    recorded = next((value for test, value in calls.items() if Path(test.split("::")[0]).name == Path(test_file).name),
+                    next(iter(calls.values()), None)) or {"steps": 0, "truncated": False, "rows": []}
     run = dict(recorded, **details, result=result, made=time.time())
     runs = load()
     runs[name] = run
@@ -167,6 +193,8 @@ def command(argv, memory, trace):
 def call(spec, memory, trace):
     """Trace one call and save it as a run. memory gives the package, interpreter and trace options; trace is
     repomap.cli.trace. Returns the saved run with its name, the expression's result and how many calls it made."""
+    if memory.get("language") == "javascript":
+        return call_javascript(spec, memory, trace)
     module, expr = parse(spec, memory["package"])
     return _record(f"{PREFIX}{module}:{expr}",
                    lambda result_path: TEST_FILE.format(module=module, package=module.split(".")[0], expr=expr,
@@ -174,6 +202,23 @@ def call(spec, memory, trace):
                    memory, trace, f"repomap call: could not import {module} with {memory['python']}. Check the name, "
                    f"or pass --package if the code lives somewhere repomap didn't guess.", spec=spec, module=module,
                    expr=expr)
+
+
+def call_javascript(spec, memory, trace):
+    """call() for a TypeScript or JavaScript project: 'FILE:EXPRESSION', run as a one-test file in the project's own
+    test runner (decision D12), with the file's exports in scope."""
+    from .lang import javascript
+    module_file, expression = javascript.parse_call(spec, memory.get("package"))
+    module = module_file.as_posix()
+
+    def refuse(result):
+        if "invalid" in result:
+            sys.exit(f"repomap call: {expression!r} is not a JavaScript expression ({result['invalid']})")
+
+    return _record(f"{PREFIX}{module}:{expression}", None, memory, trace,
+                   f"repomap call: {module} could not be loaded in the project's test runner.",
+                   write_test=lambda result_path: javascript.call_test_file(memory, module_file, expression, result_path),
+                   refuse=refuse, spec=spec, module=module, expr=expression)
 
 
 def call_from_test(test, key, nth, sets, memory, calls, trace):

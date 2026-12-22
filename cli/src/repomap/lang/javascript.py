@@ -2,7 +2,7 @@
 bundled recorder and TypeScript reader, and how a recording's tests are named are shared; running the tests under
 the recorder is up to the project's runner (lang/vitest.py, jest.py, mocha.py, node_test.py), which the recording names.
 """
-import hashlib, json, os, shutil, subprocess
+import hashlib, json, os, re, shutil, subprocess
 from pathlib import Path
 
 NAME = "javascript"
@@ -159,6 +159,108 @@ def extract_static(package, files=None):
     extracted = json.loads(found.stdout)
     extracted["arrows"] = [tuple(arrow) for arrow in extracted["arrows"]]
     return extracted
+
+
+# 'repomap call' writes its one-test file here, inside the project, so the runner treats it like the project's tests
+CALL_FOLDER = Path(".repomap") / "call"
+CALL_TEST_NAME = "repomap call"
+
+# The one-test file 'repomap call' runs (decision D12). The expression is evaluated with the module's exports in scope,
+# plus what the package's index file exports, the way the Python version sees the module's names and its top package. '@ts-nocheck' keeps a type-checking runner (ts-jest) from
+# refusing the file over how it reaches the recorder.
+CALL_TEST = """// @ts-nocheck
+// Written by 'repomap call'. Calls {shown} in the project's own test runner, which records it like a test.
+{test_import}import {{ writeFileSync }} from "node:fs";
+import * as calledModule from {module};
+{package_import}
+const RESULT = {result_path};
+const EXPRESSION = {expression};
+
+{test_function}({test_name}, async () => {{
+  // the names the expression can use: what the package's index exports, then the module's own exports
+  const scope = {{ ...packageIndex, ...calledModule }};
+  const names = Object.keys(scope).filter(name => /^[A-Za-z_$][\\w$]*$/.test(name) && name !== "default");
+
+  let evaluate;
+  try {{
+    evaluate = new Function(...names, `return (${{EXPRESSION}}\\n);`);
+  }} catch (error) {{
+    writeFileSync(RESULT, JSON.stringify({{ invalid: String(error?.message ?? error) }}));
+    return;
+  }}
+
+  let result;
+  try {{
+    let value = evaluate(...names.map(name => scope[name]));
+    if (value && typeof value.then === "function") value = await value;
+    result = {{ returned: globalThis.__repomap.describe(value) }};
+  }} catch (error) {{
+    result = {{ raised: `${{error?.name ?? "Error"}}: ${{error?.message ?? error}}`.slice(0, 300) }};
+  }}
+  writeFileSync(RESULT, JSON.stringify(result));
+}});
+"""
+
+
+def find_module(spec, package):
+    """The source file 'repomap call' means by 'spec': a path from the project folder or from the package folder,
+    with or without its extension ('src/shopkit/money.ts', 'src/shopkit/money', 'money'). Stops if there is none."""
+    bases = [Path("."), Path(package)] if package else [Path(".")]
+    endings = ["", *SOURCE_SUFFIXES, *(f"/index{suffix}" for suffix in SOURCE_SUFFIXES)]
+    for base in bases:
+        for ending in endings:
+            candidate = base / (spec + ending)
+            if candidate.is_file() and candidate.name.endswith(SOURCE_SUFFIXES):
+                return candidate
+    raise SystemExit(f"repomap call: no TypeScript or JavaScript file {spec!r} in this project"
+                     + (f" or in {package}" if package else "") + ".")
+
+
+def parse_call(spec, package):
+    """'file:expression' -> (source file, expression), e.g. 'src/shopkit/money.ts:roundCents(1.005)'."""
+    module, sep, expression = spec.partition(":")
+    module, expression = module.strip(), expression.strip()
+    if not sep or not module or not expression:
+        raise SystemExit("repomap call needs FILE:EXPRESSION, e.g. \"src/shopkit/money.ts:roundCents(1.005)\"")
+    return find_module(module, package), expression
+
+
+def call_test_file(memory, module_file, expression, result_path):
+    """Write the one-test file that calls 'expression' with 'module_file''s exports (and the package index's) in
+    scope and saves what it returned or raised to 'result_path'. It goes in .repomap/call/, inside the project, so
+    the runner's own settings (TypeScript, path aliases, setup files) apply. Returns its path."""
+    runner = runner_for(memory)
+    CALL_FOLDER.mkdir(parents=True, exist_ok=True)
+    for old in CALL_FOLDER.glob("repomap-call.test.*"):
+        old.unlink()
+
+    # a TypeScript module gets a TypeScript test file; a JavaScript one, the kind of file its runner loads as a module
+    is_typescript = module_file.suffix in (".ts", ".tsx", ".mts", ".cts")
+    suffix = ".ts" if is_typescript else (".js" if runner.NAME == "jest" else ".mjs")
+    test_file = CALL_FOLDER / f"repomap-call.test{suffix}"
+
+    # import the module the way a test next to it would: TypeScript imports leave off '.ts'
+    target = os.path.relpath(module_file.resolve(), CALL_FOLDER.resolve())
+    if not target.startswith("."):
+        target = "./" + target
+    target = re.sub(r"\.tsx?$", "", target)
+
+    # the package's index file (src/shopkit/index.ts), whose exports are in scope too, as in a test that imports the
+    # package; an empty object when there is none
+    index = next((Path(memory["package"]) / f"index{ending}" for ending in SOURCE_SUFFIXES
+                  if memory.get("package") and (Path(memory["package"]) / f"index{ending}").is_file()), None)
+    package_import = "const packageIndex = {};\n"
+    if index and index.resolve() != module_file.resolve():
+        index_target = os.path.relpath(index.resolve(), CALL_FOLDER.resolve())
+        package_import = f"import * as packageIndex from {json.dumps(re.sub(r'[.]tsx?$', '', index_target))};\n"
+    elif index:
+        package_import = "const packageIndex = calledModule;\n"
+
+    test_file.write_text(CALL_TEST.format(
+        shown=expression.replace("\n", " ")[:200], test_import=runner.CALL_IMPORT, test_function=runner.CALL_FUNCTION,
+        test_name=json.dumps(CALL_TEST_NAME), module=json.dumps(target), package_import=package_import, result_path=json.dumps(str(result_path)),
+        expression=json.dumps(expression)))
+    return test_file
 
 
 # the runners register last: each one reads this module's shared parts
