@@ -1,0 +1,21 @@
+{
+  "name": "shopkit-react",
+  "private": true,
+  "description": "A small React cart page tested with Vitest and Testing Library: the fixture repomap's React support is checked against.",
+  "type": "module",
+  "scripts": {
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "@testing-library/dom": "10.4.1",
+    "@testing-library/react": "16.3.0",
+    "@testing-library/user-event": "14.6.1",
+    "@types/react": "19.1.8",
+    "@types/react-dom": "19.1.6",
+    "jsdom": "26.1.0",
+    "react": "19.1.0",
+    "react-dom": "19.1.0",
+    "typescript": "5.9.3",
+    "vitest": "5.1.2"
+  }
+}
