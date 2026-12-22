@@ -52,10 +52,10 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
-from . import callstore, lines
+from . import callstore, lang, lines
 
 HERE = Path(__file__).resolve().parent
-PLUGIN = HERE / "_plugin"  # only the pytest plugin goes on the traced interpreter's path
+PLUGIN = lang.python.PLUGIN  # only the pytest plugin goes on the traced interpreter's path
 MEM = Path(".repomap/memory.json")
 CALLS = Path(".repomap/calls.json")  # per-test call order and values; kept apart so memory.json stays small
 
@@ -146,20 +146,9 @@ def trace(m, test_args, out, plugin=None, extra_env=None, progress=None):
 
 
 def traced_pytest(m, test_args, out, plugin=None, extra_env=None):
-    """The pytest command and environment that run test_args under the tracer, which writes what it saw to out."""
-    opts = m.get("trace_opts", {})
-    env = {**os.environ, "PYTHONPATH": os.pathsep.join([str(Path(m["package"]).parent), str(PLUGIN),
-                                                        os.environ.get("PYTHONPATH", "")]),
-           "REPOMAP_ROOT": str(Path(m["package"]).resolve()), "REPOMAP_OUT": str(out), "REPOMAP_EDGES": "1",
-           # processes the tests start (Spark workers, subprocesses) trace themselves into this folder
-           "REPOMAP_WORKER_DIR": str((Path(out).parent / "workers").resolve()) if opts.get("subprocesses", True) else "",
-           "REPOMAP_STEPS": str(opts.get("steps", 500)), "REPOMAP_VALUES": "1" if opts.get("values", True) else "0",
-           "REPOMAP_REPR": str(opts.get("repr_len", 300)), "REPOMAP_TRUST_REPR": ",".join(opts.get("trust_repr", [])),
-           "REPOMAP_STEPS_FOR": json.dumps(opts.get("steps_for") or {}),
-           **(extra_env or {})}
-    cmd = [m["python"], "-m", "pytest", "-q", "-p", "no:cacheprovider", "-p", "no:randomly", "-o", "addopts=",
-           "-p", "repomap_trace", *(["-p", plugin] if plugin else []), *m.get("pytest_args", []), *test_args]
-    return cmd, env
+    """The command and environment that run test_args under the tracer, which writes what it saw to out. The
+    recording's language adapter builds them (pytest with the 'repomap_trace' plugin for Python)."""
+    return lang.for_recording(m).traced_test_command(m, test_args, out, plugin, extra_env)
 
 
 def collect_tests(python, test_args, pytest_args=(), package=None):
@@ -309,24 +298,24 @@ def run_showing_progress(cmd, env, progress_path, label=None):
 
 
 def check_source(m):
-    """Stop if a changed package file isn't valid Python: tracing it can only lose what the recording has."""
+    """Stop if a changed package file doesn't parse: tracing it can only lose what the recording has."""
+    adapter = lang.for_recording(m)
     for path in package_files(m):
         if file_hash(path) != m["hashes"].get(path):
-            try:
-                compile(Path(path).read_bytes(), path, "exec")
-            except (SyntaxError, ValueError) as error:
-                line = f":{error.lineno}" if getattr(error, "lineno", None) else ""
-                sys.exit(f"Not refreshed: {path}{line} is not valid Python "
-                         f"({getattr(error, 'msg', error)}). The recording is unchanged.")
+            error = adapter.parse_error(path)
+            if error:
+                line, message = error
+                where = f":{line}" if line else ""
+                sys.exit(f"Not refreshed: {path}{where} is not valid {adapter.NAME.capitalize()} ({message}). "
+                         f"The recording is unchanged.")
 
 
-def check_ran(raw):
-    """Stop if pytest could not run the tests (an import or collection error, a crash, bad usage). Failing tests are
-    fine: they ran, so what they did is recorded."""
-    if raw["exit"] not in (0, 1, 5):  # 5: nothing to run
-        why = [line for line in raw["output"].splitlines() if line.startswith(("E  ", "ERROR", "INTERNALERROR"))]
-        sys.exit("Not refreshed: the tests could not run. The recording is unchanged.\n" +
-                 "\n".join((why or raw["output"].splitlines())[-8:]))
+def check_ran(raw, m=None):
+    """Stop if the test runner could not run the tests (an import or collection error, a crash, bad usage). Failing
+    tests are fine: they ran, so what they did is recorded."""
+    why = lang.for_recording(m or {}).could_not_run(raw["exit"], raw.get("output", ""))
+    if why is not None:
+        sys.exit("Not refreshed: the tests could not run. The recording is unchanged.\n" + "\n".join(why))
 
 
 def worktree_snapshot(keep=True):
@@ -351,7 +340,8 @@ def worktree_snapshot(keep=True):
 
 
 def package_files(m):
-    return sorted(str(p) for p in Path(m["package"]).rglob("*.py"))
+    """The package's own source files, as the recording's language adapter finds them."""
+    return lang.for_recording(m).source_files(m["package"])
 
 
 COMPILED_SUFFIXES = (".so", ".pyd")
@@ -397,20 +387,15 @@ def print_compiled(compiled):
 # ---------- record ----------
 
 def guess_package():
-    cands = [p for p in Path("src").glob("*/__init__.py")] or [p for p in Path(".").glob("*/__init__.py")
-                                                             if p.parent.name not in ("tests", "docs")]
-    if len(cands) != 1:
+    package = lang.python.guess_package()
+    if package is None:
         sys.exit("Pass --package (e.g. src/mypkg).")
-    return str(cands[0].parent)
+    return package
 
 
 def guess_python():
     """The repo's own virtualenv if it has one (the tests need its packages), else this interpreter."""
-    for d in (".venv", "venv", ".env", "env"):
-        for exe in (Path(d) / "bin" / "python", Path(d) / "Scripts" / "python.exe"):
-            if exe.exists():
-                return str(exe.absolute())
-    return sys.executable
+    return lang.python.guess_interpreter()
 
 
 def load_calls():
@@ -651,7 +636,7 @@ def record(a):
         else:
             raw = trace(m, selection(m), Path(td) / "map.json", progress="Recording")
     if getattr(a, "keep", False):  # replacing a recording that works: only by one that ran
-        check_ran(raw)
+        check_ran(raw, m)
     if "line_sets" not in raw:  # one traced run: its lines are 'file:LINE' strings (parts come already compact)
         table = lines.SetTable()
         raw["tests"], raw["line_sets"] = lines.compact_tests(raw["tests"], table), table.line_sets
@@ -1057,7 +1042,7 @@ def refresh(a):
             raw = trace(m, args + keyword, Path(td) / "map.json", progress="Refreshing")
         if raw["exit"] == 4 and args != by_file:  # a recorded test no longer exists (its parameters changed, say)
             args, raw = by_file, trace(m, by_file + keyword, Path(td) / "map2.json", progress="Refreshing")
-    check_ran(raw)
+    check_ran(raw, m)
     # re-traced tests are replaced whole; everyone else keeps their lines, moved to where they are now in each
     # changed file (a line the edit replaced is dropped: no kept test ran a changed function, so it can only be
     # one the edit rewrote without changing what runs)
