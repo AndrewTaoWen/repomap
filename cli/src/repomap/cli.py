@@ -610,7 +610,8 @@ def record(a):
         check_package(package)
     a.package = package
 
-    m = dict(package=a.package.rstrip("/"), tests=paths[0] if len(paths) == 1 else paths, python=a.python,
+    m = dict(language=lang.DEFAULT, package=a.package.rstrip("/"), tests=paths[0] if len(paths) == 1 else paths,
+             python=a.python,
              commit=worktree_snapshot(),
              trace_opts=dict(steps=getattr(a, "steps", 500), values=not getattr(a, "no_values", False),
                              subprocesses=not getattr(a, "no_subprocesses", False),
@@ -1094,7 +1095,7 @@ def status(a):
     stale = sorted(f for f, h in m["hashes"].items() if file_hash(f) != h)
     plan = recompute_plan(m)
     res = dict(tests=len(m["tests_map"]), functions=len(m["functions"]), edges=len(m["edges"]),
-               package=m["package"], commit=m.get("commit"), recorded=m.get("recorded"), changed_files=stale,
+               language=m.get("language", lang.DEFAULT), package=m["package"], commit=m.get("commit"), recorded=m.get("recorded"), changed_files=stale,
                full_retrace_due=plan["full"], full_retrace_reasons=plan["reasons"])
     if getattr(a, "json", False):
         print(json.dumps(res, indent=1))
@@ -1196,7 +1197,8 @@ def graph_show(args):
         meta = dict(db.execute("SELECT key, value FROM meta"))
         source_only = [key for (key,) in db.execute("SELECT key FROM dots WHERE kind = 'function' AND traced = 0 "
                                                      "ORDER BY key")]
-        res = dict(graph.summary(db), commit=meta.get("commit"), built=float(meta.get("built") or 0),
+        res = dict(graph.summary(db), language=meta.get("language", lang.DEFAULT), commit=meta.get("commit"),
+                   built=float(meta.get("built") or 0),
                    changed_since_built=graph.changed_files(db, memory["package"]), full_due=plan["full"],
                    reasons=plan["reasons"], source_only=source_only)
         if args.json:
