@@ -3,7 +3,7 @@
 import { afterAll, afterEach, beforeEach } from "vitest";
 import { randomUUID } from "node:crypto";
 import path from "node:path";
-import { GLOBAL, installReactHook, Recorder, vitestTestId } from "./repomap-js.mjs";
+import { GLOBAL, installReactHook, Recorder, recordUserActionsFromProject, vitestTestId } from "./repomap-js.mjs";
 
 const PACKAGE = process.env.REPOMAP_ROOT;
 const PROJECT = process.env.REPOMAP_PROJECT;
@@ -14,6 +14,9 @@ const recorder = (globalThis[GLOBAL] = new Recorder(path.basename(PACKAGE)));
 
 // React reads its DevTools hook when react-dom loads, which is after this file: renders become rows (react.mjs)
 installReactHook(recorder);
+
+// clicks and typing through Testing Library become step rows (testing-library.mjs)
+await recordUserActionsFromProject(() => globalThis[GLOBAL]);
 
 beforeEach(context => {
   recorder.beginTest(vitestTestId(context.task, PROJECT));
