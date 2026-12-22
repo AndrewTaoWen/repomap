@@ -45,4 +45,4 @@ version = { attr = "repomap.__version__" }
 where = ["src"]
 
 [tool.setuptools.package-data]
-repomap = ["ui.html", "_plugin/*.py", "static/*"]
+repomap = ["ui.html", "_plugin/*.py", "_plugin/js/repomap-js.mjs", "_plugin/js/repomap-reader.mjs", "_plugin/js/vitest-setup.mjs", "_plugin/js/vitest-global.mjs", "static/*"]

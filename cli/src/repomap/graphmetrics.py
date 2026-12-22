@@ -211,7 +211,7 @@ def git_changes(db, since=DEFAULT_SINCE, cwd="."):
                 if not lines:
                     continue
                 owner = {}  # line -> innermost function: spans are sorted so inner ones come later and win
-                for start, end, qualname in functions(sources.get(f"{rev}:{path}", "")):
+                for start, end, qualname in functions(sources.get(f"{rev}:{path}", ""), path):
                     owner.update(dict.fromkeys(range(start, end + 1), qualname))
                 for number in lines:
                     qualname = owner.get(number)
