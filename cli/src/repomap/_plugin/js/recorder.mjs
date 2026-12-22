@@ -22,6 +22,18 @@ const STEPS = Number(process.env.REPOMAP_STEPS ?? 500); // call-order rows kept 
 const VALUES = process.env.REPOMAP_VALUES !== "0"; // keep a short text of each call's arguments and result
 const SAMPLES = Number(process.env.REPOMAP_SAMPLES ?? 30); // calls per function per test that feed value summaries
 
+// 'repomap call --from': {test, key, phase, nth, set: {name: expression}, out}. When the test reaches that call of
+// the function, the arguments named in 'set' are replaced, only that call is recorded, and the test is stopped.
+const REPLAY = process.env.REPOMAP_REPLAY ? JSON.parse(process.env.REPOMAP_REPLAY) : null;
+
+/** Thrown to leave the test once the replayed call is over: its result is already written. */
+export class ReplayStop extends Error {
+  constructor() {
+    super("repomap call --from: the chosen call is done, so the rest of the test was skipped");
+    this.name = "ReplayStop";
+  }
+}
+
 /** Where in the call tree the running code is: the frame of the innermost recorded call, or none in test code. */
 const current = new AsyncLocalStorage();
 
@@ -35,6 +47,7 @@ export class Recorder {
     this.test = null; // the running test: {id, lines, rows, steps, callsPerFunction, phaseSeq}
     this.outside = new Set(); // lines run outside any test (imports, beforeAll hooks) since the last share
     this.sinceShare = []; // tests that ended since the last share
+    this.replay = REPLAY && { ...REPLAY, seen: 0, done: false };
   }
 
   // ---------- test start and end (called by a runner adapter) ----------
@@ -107,19 +120,21 @@ export class Recorder {
   /** Run one call of a package function: 'body' is the function's original code, 'names' its parameter names and
    *  'args' the values it was called with. Returns what the body returns. */
   call(key, first, names, args, body) {
-    return this.run(this.enter(key, first, names, args), body, false);
+    if (this.isReplayed(key)) return this.replayCall(key, first, names, args, body, false);
+    return this.run(this.enter(key, first, names, args), body, args, false);
   }
 
   /** Same as 'call' for an async function: its row's result is the value its promise settles to. */
   callAsync(key, first, names, args, body) {
-    return this.run(this.enter(key, first, names, args), body, true);
+    if (this.isReplayed(key)) return this.replayCall(key, first, names, args, body, true);
+    return this.run(this.enter(key, first, names, args), body, args, true);
   }
 
-  /** Run 'body' as the call 'frame', so calls it makes (now or after an await) hang under it. */
-  run(frame, body, isAsync) {
+  /** Run 'body' with 'args' as the call 'frame', so calls it makes (now or after an await) hang under it. */
+  run(frame, body, args, isAsync) {
     let result;
     try {
-      result = current.run(frame, body);
+      result = current.run(frame, () => body(...args));
     } catch (error) {
       this.leave(frame, undefined, error);
       throw error;
@@ -134,7 +149,7 @@ export class Recorder {
     return result;
   }
 
-  enter(key, first, names, args) {
+  enter(key, first, names, args, isRoot = false) {
     const info = this.functions[key] ??= { first, calls: 0, args: {}, returns: newSummary(), raises: {} };
     info.calls += 1;
 
@@ -155,7 +170,7 @@ export class Recorder {
 
     // call order: one row per call, while under the cap
     if (STEPS && test.steps < STEPS) {
-      const parentRow = parent?.test === test ? parent.row : null;
+      const parentRow = !isRoot && parent?.test === test ? parent.row : null;
       const depth = parentRow === null ? 1 : test.rows[parentRow][1] + 1;
       const shown = VALUES ? Object.fromEntries(names.map((name, index) => [name, short(args[index])])) : null;
       frame.row = test.rows.length;
@@ -176,6 +191,66 @@ export class Recorder {
     }
     if (frame.sampled) note(info.returns, value);
     if (frame.row !== null && VALUES) frame.test.rows[frame.row][5] = short(value);
+  }
+
+  // ---------- for 'repomap call --from' ----------
+
+  /** Whether this call of 'key' is the one 'repomap call --from' asked for: the nth call of the function in the
+   *  chosen test, counted within the same part of it (setup, test or cleanup) as when it was recorded. */
+  isReplayed(key) {
+    const replay = this.replay;
+    if (!replay || replay.done || key !== replay.key || !this.test || this.test.id !== replay.test) return false;
+    const { call, teardown } = this.test.phaseSeq;
+    const phase = teardown !== null ? "cleanup" : call !== null ? "test" : "setup";
+    if (phase !== replay.phase) return false;
+    replay.seen += 1;
+    return replay.seen === replay.nth;
+  }
+
+  /** Run the chosen call with the values asked for, record only what it does, write the result for 'repomap call'
+   *  and stop the test. The expressions see the call's own arguments by name ('qty * 2'). */
+  replayCall(key, first, names, args, body, isAsync) {
+    const replay = this.replay;
+    replay.done = true;
+    const finish = result => {
+      writeFileSync(replay.out, JSON.stringify(result));
+      this.test = null; // nothing after the chosen call is recorded
+      throw new ReplayStop();
+    };
+
+    // the new arguments, each worked out from the call's own
+    const given = [...args];
+    for (const [name, expression] of Object.entries(replay.set)) {
+      const index = names.indexOf(name);
+      if (index < 0) return finish({ refused: `${name} is not one of its parameters (${names.join(", ")})` });
+      try {
+        given[index] = new Function(...names, `return (${expression}\n);`)(...args);
+      } catch (error) {
+        return finish({ refused: `${name}=${expression}: ${error?.name ?? "Error"}: ${error?.message ?? error}` });
+      }
+    }
+
+    // record from here: the chosen call is the first row
+    const test = this.test;
+    test.rows = [];
+    test.steps = 0;
+    const frame = this.enter(key, first, names, given, true);
+    const done = outcome => {
+      const run = { steps: test.steps, truncated: test.steps > STEPS, rows: test.rows, call_seq: 0, teardown_seq: null };
+      return finish({ ...outcome, run });
+    };
+
+    let result;
+    try {
+      result = this.run(frame, body, given, isAsync);
+    } catch (error) {
+      return done({ raised: describeError(error) });
+    }
+    if (isAsync) {
+      return result.then(value => done({ returned: this.describe(value) }),
+                         error => done({ raised: describeError(error) }));
+    }
+    return done({ returned: this.describe(result) });
   }
 
   // ---------- for 'repomap call' ----------
@@ -205,6 +280,11 @@ export class Recorder {
   write(path) {
     writeFileSync(path, JSON.stringify(this.output()));
   }
+}
+
+/** What 'repomap call' prints for an error: its type and message, cut to 300 characters. */
+function describeError(error) {
+  return `${error?.name ?? "Error"}: ${error?.message ?? error}`.slice(0, 300);
 }
 
 /** Several outputs (one per test file or worker) as one: tests, calls and edges side by side, function counts and

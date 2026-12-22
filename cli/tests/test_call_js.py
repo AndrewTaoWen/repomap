@@ -104,3 +104,54 @@ def test_a_file_that_doesnt_exist_stops_with_a_message(vitest_project):
 
     assert done.returncode != 0
     assert "no TypeScript or JavaScript file 'src/shopkit/nope.ts'" in done.stderr
+
+
+# ---------- 'repomap call --from': one recorded call, with other values ----------
+
+CHECKOUT_TEST = "tests/checkout.test.ts::total with tax"
+CART_ADD = "shopkit/cart.ts:Cart.add"
+
+
+@pytest.fixture(scope="module")
+def recorded_vitest(tmp_path_factory):
+    """The Vitest example, recorded, so a test's calls can be replayed."""
+    if not example_ready("vitest"):
+        pytest.skip("needs Node and 'npm ci' in examples/shopkit-ts")
+    project = copy_of_example(tmp_path_factory.mktemp("call-from-vitest"), "vitest")
+    done = repomap(project, "record")
+    assert done.returncode == 0, done.stderr
+    return project
+
+
+@pytest.mark.parametrize("runner", list(EXAMPLES))
+def test_call_from_a_test_replays_one_call_with_a_new_value(tmp_path, runner):
+    """In each runner, the test runs up to its call of Cart.add, 'qty' becomes five times what the test passed, and
+    only that call and what it calls are saved. 'sku' stays the test's own value."""
+    if not example_ready(runner):
+        pytest.skip(f"needs Node and 'npm ci' in examples/{EXAMPLES[runner]}")
+    project = copy_of_example(tmp_path, runner)
+    assert repomap(project, "record").returncode == 0
+
+    done = repomap(project, "call", "--from", CHECKOUT_TEST, "--function", CART_ADD, "--set", "qty=qty*5")
+
+    assert done.returncode == 0, done.stderr + done.stdout
+    assert "Cart.add(qty=qty*5) returned undefined" in done.stdout
+    run = saved_runs(project)[f"call::shopkit/cart.ts:Cart.add(qty=qty*5) in {CHECKOUT_TEST}"]
+    assert [row[3] for row in run["rows"]] == [CART_ADD, "shopkit/catalog.ts:Catalog.has"]
+    assert run["rows"][0][4] == {"sku": {"type": "string", "repr": '"book"'}, "qty": {"type": "number", "repr": "10"}}
+
+
+def test_call_from_a_test_keeps_what_the_new_value_raised(recorded_vitest):
+    """A value the function rejects gives a run that ends in the error, like any other call."""
+    done = repomap(recorded_vitest, "call", "--from", CHECKOUT_TEST, "--function", CART_ADD, "--set", "sku='nope'")
+
+    assert done.returncode == 0, done.stderr
+    assert 'raised Error: unknown product "nope"' in done.stdout
+
+
+def test_call_from_a_test_refuses_a_name_that_isnt_a_parameter(recorded_vitest):
+    """A wrong name stops with the names it could have been."""
+    done = repomap(recorded_vitest, "call", "--from", CHECKOUT_TEST, "--function", CART_ADD, "--set", "count=1")
+
+    assert done.returncode != 0
+    assert "count is not one of its parameters (sku, qty)" in done.stderr
