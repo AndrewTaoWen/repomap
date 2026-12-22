@@ -3,7 +3,7 @@
 Each function here answers one question that depends on the language. The CLI calls them through
 'repomap.lang.for_recording(memory)', so a second language only has to answer the same questions.
 """
-import json, os, sys
+import configparser, json, os, shlex, sys, tomllib
 from pathlib import Path
 
 NAME = "python"
@@ -36,6 +36,90 @@ def parse_error(path):
     return None
 
 
+# Options in a project's pytest 'addopts' that repomap leaves out: they run the tests in other processes (xdist), stop
+# early, pick a subset from the last run, or add another tracer (coverage). Each maps to whether it takes a value.
+DROPPED_OPTIONS = {"-n": True, "--numprocesses": True, "--maxprocesses": True, "--dist": True, "--tx": True,
+                   "-d": False, "--looponfail": False, "-f": False, "--forked": False,
+                   "-x": False, "--exitfirst": False, "--maxfail": True, "--lf": False, "--last-failed": False,
+                   "--ff": False, "--failed-first": False, "--nf": False, "--new-first": False, "--sw": False,
+                   "--stepwise": False, "--pdb": False, "--trace": False, "--count": True,
+                   "--cov": None, "--cov-report": True, "--cov-config": True, "--cov-fail-under": True,
+                   "--cov-append": False, "--cov-branch": False, "--no-cov": False, "--no-cov-on-fail": False}
+DROPPED_PLUGINS = ("xdist", "randomly", "pytest_cov", "cov")
+
+
+def pytest_config_file(folder=Path(".")):
+    """The file pytest takes its settings from when run in 'folder', found the way pytest finds it: in each folder
+    from here up, pytest.ini (even empty), .pytest.ini, then pyproject.toml, tox.ini or setup.cfg that have a pytest
+    section. None when there is none."""
+    def has_pytest_section(path):
+        if path.name == "pyproject.toml":
+            tool = tomllib.loads(path.read_text()).get("tool", {})
+            return "pytest" in tool
+        parser = configparser.ConfigParser(interpolation=None)
+        parser.read(path)
+        return parser.has_section("pytest" if path.name == "tox.ini" else "tool:pytest")
+
+    for here in [folder.resolve(), *folder.resolve().parents]:
+        for name in ("pytest.ini", ".pytest.ini"):
+            if (here / name).is_file():
+                return here / name
+        for name in ("pyproject.toml", "tox.ini", "setup.cfg"):
+            try:
+                if (here / name).is_file() and has_pytest_section(here / name):
+                    return here / name
+            except (OSError, ValueError, configparser.Error):
+                continue  # a file pytest couldn't read either
+    return None
+
+
+def project_addopts(folder=Path(".")):
+    """The project's own pytest 'addopts', as a list of arguments, without DROPPED_OPTIONS. repomap runs pytest with
+    '-o addopts=' (so xdist's '-n 4' can't split the run into worker processes) and passes these back, so the
+    project's settings still hold: SymPy's '-m "not slow and not tooslow"' keeps its slow tests out, which ran
+    without it for hours under the tracer."""
+    path = pytest_config_file(folder)
+    if path is None:
+        return []
+    try:
+        if path.name == "pyproject.toml":
+            tool = tomllib.loads(path.read_text()).get("tool", {}).get("pytest", {})
+            raw = tool.get("ini_options", tool).get("addopts", "")
+        else:
+            parser = configparser.ConfigParser(interpolation=None)
+            parser.read(path)
+            section = "tool:pytest" if path.name == "setup.cfg" else "pytest"
+            raw = parser.get(section, "addopts", fallback="")
+        words = raw if isinstance(raw, list) else shlex.split(raw)
+    except (OSError, ValueError, configparser.Error, AttributeError):
+        return []
+    return without_dropped_options(words)
+
+
+def without_dropped_options(words):
+    """'words' without the options in DROPPED_OPTIONS (and their values) and '-p' for the plugins repomap turns off."""
+    kept, index = [], 0
+    while index < len(words):
+        word = words[index]
+        name, has_inline_value, _ = word.partition("=")
+        if word == "-p" and index + 1 < len(words) and words[index + 1].removeprefix("no:").startswith(DROPPED_PLUGINS):
+            index += 2
+            continue
+        if word.startswith("-n") and not word.startswith("--") and len(word) > 2:  # '-n4', '-nauto'
+            index += 1
+            continue
+        if name in DROPPED_OPTIONS:
+            takes_value = DROPPED_OPTIONS.get(name)
+            next_is_value = index + 1 < len(words) and not words[index + 1].startswith("-")
+            if not has_inline_value and (takes_value or (takes_value is None and next_is_value)):
+                index += 1  # its value too
+            index += 1
+            continue
+        kept.append(word)
+        index += 1
+    return kept
+
+
 def traced_test_command(memory, test_args, out, plugin=None, extra_env=None):
     """The pytest command and environment that run 'test_args' under the tracer, which writes what it saw to 'out'.
     'plugin' names a second pytest plugin to load after the tracer (such as 'repomap_replay')."""
@@ -59,7 +143,7 @@ def traced_test_command(memory, test_args, out, plugin=None, extra_env=None):
            **(extra_env or {})}
 
     command = [memory["python"], "-m", "pytest", "-q", "-p", "no:cacheprovider", "-p", "no:randomly",
-               "-o", "addopts=", "-p", "repomap_trace", *(["-p", plugin] if plugin else []),
+               "-o", "addopts=", *project_addopts(), "-p", "repomap_trace", *(["-p", plugin] if plugin else []),
                *memory.get("pytest_args", []), *test_args]
     return command, env
 

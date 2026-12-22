@@ -188,7 +188,7 @@ def collect_tests(python, test_args, pytest_args=(), package=None):
 
         # The same flags as the traced run, plus '--collect-only': pytest finds and imports the tests, runs none.
         command = [python, "-m", "pytest", "--collect-only", "-q", "-p", "no:cacheprovider", "-p", "no:randomly",
-                   "-o", "addopts=", "-p", "repomap_collect", *pytest_args, *test_args]
+                   "-o", "addopts=", *lang.python.project_addopts(), "-p", "repomap_collect", *pytest_args, *test_args]
         collection = subprocess.run(command, env=env, capture_output=True, text=True)
         pytest_output = collection.stdout + collection.stderr
 
