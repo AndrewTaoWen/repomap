@@ -1,0 +1,12 @@
+{
+  "name": "shopkit-ts",
+  "private": true,
+  "description": "The shopkit example in TypeScript, tested with Vitest: the fixture repomap's TypeScript support is checked against.",
+  "type": "module",
+  "scripts": {
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "vitest": "5.1.2"
+  }
+}

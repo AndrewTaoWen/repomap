@@ -10,7 +10,7 @@
         (--parts-dir, default .repomap/parts); the same command again resumes after a crash. --jobs J runs J parts
         side by side.
   repomap impact   [TARGET ...] [--diff [REV]] [--graph [--level L] [--cutoff C]] [--json]
-        TARGET is a function name (or part of one) or path.py:LINE. With --diff (or no target),
+        TARGET is a function name (or part of one) or FILE:LINE (pkg/mod.py:42). With --diff (or no target),
         uses your uncommitted changes against the recorded commit. Reads only the memory file.
         Prints the changed functions, their callers grouped by module, the tests that run them,
         a pytest command for those tests, and anything the memory can't vouch for.
@@ -52,10 +52,10 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
-from . import callstore, lines
+from . import callstore, lang, lines
 
 HERE = Path(__file__).resolve().parent
-PLUGIN = HERE / "_plugin"  # only the pytest plugin goes on the traced interpreter's path
+PLUGIN = lang.python.PLUGIN  # only the pytest plugin goes on the traced interpreter's path
 MEM = Path(".repomap/memory.json")
 CALLS = Path(".repomap/calls.json")  # per-test call order and values; kept apart so memory.json stays small
 
@@ -73,8 +73,11 @@ def file_hash(p):
         return None
 
 
-def functions(src):
-    """[(start, end, qualname)] for every function in a source file, sorted so the innermost wins last."""
+def functions(src, path=""):
+    """[(start, end, qualname)] for every function in a source file, sorted so the innermost wins last. 'path' says
+    which language the file is in: a .ts or .js file is read by the TypeScript reader, anything else as Python."""
+    if lang.for_file(path) is lang.javascript:
+        return lang.javascript.functions(src, path)
     out = []
     def walk(node, prefix):
         for n in ast.iter_child_nodes(node):
@@ -91,6 +94,13 @@ def functions(src):
     return sorted(out, key=lambda x: (x[0], -x[1]))
 
 
+# a target like 'pkg/mod.py:42' or 'shopkit/cart.ts:12': a file and a line in it
+FILE_AND_LINE = re.compile(r"(.+\.(?:py|[cm]?[jt]sx?)):(\d+)$")
+
+# changed files in the test folders that are tests to run again (not data files or snapshots)
+TEST_FILE_SUFFIXES = (".py", *lang.javascript.SOURCE_SUFFIXES)
+
+
 def func_at(fs, line):
     best = None
     for s, e, q in fs:
@@ -100,7 +110,12 @@ def func_at(fs, line):
 
 
 def module(key):
-    return re.sub(r"(/__init__)?\.py$", "", key.split(":", 1)[0]).replace("/", ".")
+    """The module a key is in, the way people write it: 'pkg.mod' for 'pkg/mod.py', 'shopkit/cart' for
+    'shopkit/cart.ts' (JS modules are named by their path)."""
+    file = key.split(":", 1)[0]
+    if lang.for_file(file) is lang.javascript:
+        return re.sub(r"\.[a-z]+$", "", file)
+    return re.sub(r"(/__init__)?\.py$", "", file).replace("/", ".")
 
 
 def package_prefix(package):
@@ -146,20 +161,9 @@ def trace(m, test_args, out, plugin=None, extra_env=None, progress=None):
 
 
 def traced_pytest(m, test_args, out, plugin=None, extra_env=None):
-    """The pytest command and environment that run test_args under the tracer, which writes what it saw to out."""
-    opts = m.get("trace_opts", {})
-    env = {**os.environ, "PYTHONPATH": os.pathsep.join([str(Path(m["package"]).parent), str(PLUGIN),
-                                                        os.environ.get("PYTHONPATH", "")]),
-           "REPOMAP_ROOT": str(Path(m["package"]).resolve()), "REPOMAP_OUT": str(out), "REPOMAP_EDGES": "1",
-           # processes the tests start (Spark workers, subprocesses) trace themselves into this folder
-           "REPOMAP_WORKER_DIR": str((Path(out).parent / "workers").resolve()) if opts.get("subprocesses", True) else "",
-           "REPOMAP_STEPS": str(opts.get("steps", 500)), "REPOMAP_VALUES": "1" if opts.get("values", True) else "0",
-           "REPOMAP_REPR": str(opts.get("repr_len", 300)), "REPOMAP_TRUST_REPR": ",".join(opts.get("trust_repr", [])),
-           "REPOMAP_STEPS_FOR": json.dumps(opts.get("steps_for") or {}),
-           **(extra_env or {})}
-    cmd = [m["python"], "-m", "pytest", "-q", "-p", "no:cacheprovider", "-p", "no:randomly", "-o", "addopts=",
-           "-p", "repomap_trace", *(["-p", plugin] if plugin else []), *m.get("pytest_args", []), *test_args]
-    return cmd, env
+    """The command and environment that run test_args under the tracer, which writes what it saw to out. The
+    recording's language adapter builds them (pytest with the 'repomap_trace' plugin for Python)."""
+    return lang.for_recording(m).traced_test_command(m, test_args, out, plugin, extra_env)
 
 
 def collect_tests(python, test_args, pytest_args=(), package=None):
@@ -309,24 +313,24 @@ def run_showing_progress(cmd, env, progress_path, label=None):
 
 
 def check_source(m):
-    """Stop if a changed package file isn't valid Python: tracing it can only lose what the recording has."""
+    """Stop if a changed package file doesn't parse: tracing it can only lose what the recording has."""
+    adapter = lang.for_recording(m)
     for path in package_files(m):
         if file_hash(path) != m["hashes"].get(path):
-            try:
-                compile(Path(path).read_bytes(), path, "exec")
-            except (SyntaxError, ValueError) as error:
-                line = f":{error.lineno}" if getattr(error, "lineno", None) else ""
-                sys.exit(f"Not refreshed: {path}{line} is not valid Python "
-                         f"({getattr(error, 'msg', error)}). The recording is unchanged.")
+            error = adapter.parse_error(path)
+            if error:
+                line, message = error
+                where = f":{line}" if line else ""
+                sys.exit(f"Not refreshed: {path}{where} is not valid {adapter.LABEL} ({message}). "
+                         f"The recording is unchanged.")
 
 
-def check_ran(raw):
-    """Stop if pytest could not run the tests (an import or collection error, a crash, bad usage). Failing tests are
-    fine: they ran, so what they did is recorded."""
-    if raw["exit"] not in (0, 1, 5):  # 5: nothing to run
-        why = [line for line in raw["output"].splitlines() if line.startswith(("E  ", "ERROR", "INTERNALERROR"))]
-        sys.exit("Not refreshed: the tests could not run. The recording is unchanged.\n" +
-                 "\n".join((why or raw["output"].splitlines())[-8:]))
+def check_ran(raw, m=None):
+    """Stop if the test runner could not run the tests (an import or collection error, a crash, bad usage). Failing
+    tests are fine: they ran, so what they did is recorded."""
+    why = lang.for_recording(m or {}).could_not_run(raw["exit"], raw.get("output", ""))
+    if why is not None:
+        sys.exit("Not refreshed: the tests could not run. The recording is unchanged.\n" + "\n".join(why))
 
 
 def worktree_snapshot(keep=True):
@@ -351,7 +355,8 @@ def worktree_snapshot(keep=True):
 
 
 def package_files(m):
-    return sorted(str(p) for p in Path(m["package"]).rglob("*.py"))
+    """The package's own source files, as the recording's language adapter finds them."""
+    return lang.for_recording(m).source_files(m["package"])
 
 
 COMPILED_SUFFIXES = (".so", ".pyd")
@@ -397,20 +402,15 @@ def print_compiled(compiled):
 # ---------- record ----------
 
 def guess_package():
-    cands = [p for p in Path("src").glob("*/__init__.py")] or [p for p in Path(".").glob("*/__init__.py")
-                                                             if p.parent.name not in ("tests", "docs")]
-    if len(cands) != 1:
+    package = lang.python.guess_package()
+    if package is None:
         sys.exit("Pass --package (e.g. src/mypkg).")
-    return str(cands[0].parent)
+    return package
 
 
 def guess_python():
     """The repo's own virtualenv if it has one (the tests need its packages), else this interpreter."""
-    for d in (".venv", "venv", ".env", "env"):
-        for exe in (Path(d) / "bin" / "python", Path(d) / "Scripts" / "python.exe"):
-            if exe.exists():
-                return str(exe.absolute())
-    return sys.executable
+    return lang.python.guess_interpreter()
 
 
 def load_calls():
@@ -595,7 +595,34 @@ def build_graph(m):
     return graph.summary(db)
 
 
+def plan_javascript_record(a):
+    """The package folder and test paths for recording a JavaScript/TypeScript project. Stops, saying what to do,
+    for options that only work with pytest and when the package can't be found."""
+    adapter = lang.javascript
+    for option, given in (("-k", getattr(a, "keyword", None)), ("--pytest-args", getattr(a, "pytest_args", None)),
+                          ("--part-size", getattr(a, "part_size", None))):
+        if given:
+            sys.exit(f"{option} only works with Python projects for now.")
+    adapter.vitest_entry(Path("."))  # stops early, with what to do, when Vitest isn't installed
+
+    package = (a.package or "").rstrip("/") or adapter.guess_package()
+    if not package:
+        sys.exit("Pass --package: the folder with your code, e.g. src/mylib (or src).")
+    if not Path(package).is_dir() or not adapter.source_files(package):
+        sys.exit(f"--package {package} has no JavaScript or TypeScript files.")
+
+    paths = [a.tests] if isinstance(a.tests, str) else list(a.tests or [])
+    return package, paths
+
+
 def record(a):
+    language = getattr(a, "language", None) or lang.detect()
+    if language == lang.javascript.NAME:
+        package, paths = plan_javascript_record(a)
+        a.package = package
+        a.python = lang.javascript.guess_interpreter()
+        return record_planned(a, language, package, paths)
+
     check_python(a.python)
 
     # A package given on the command line is checked now; otherwise it comes from what the tests import (below).
@@ -624,8 +651,13 @@ def record(a):
         package = choose_package(collected)
         check_package(package)
     a.package = package
+    return record_planned(a, lang.python.NAME, package, paths)
 
-    m = dict(package=a.package.rstrip("/"), tests=paths[0] if len(paths) == 1 else paths, python=a.python,
+
+def record_planned(a, language, package, paths):
+    """Record once the language, package and test paths are known: trace the tests and save the memory."""
+    m = dict(language=language, package=a.package.rstrip("/"), tests=paths[0] if len(paths) == 1 else paths,
+             python=a.python,
              commit=worktree_snapshot(),
              trace_opts=dict(steps=getattr(a, "steps", 500), values=not getattr(a, "no_values", False),
                              subprocesses=not getattr(a, "no_subprocesses", False),
@@ -651,7 +683,7 @@ def record(a):
         else:
             raw = trace(m, selection(m), Path(td) / "map.json", progress="Recording")
     if getattr(a, "keep", False):  # replacing a recording that works: only by one that ran
-        check_ran(raw)
+        check_ran(raw, m)
     if "line_sets" not in raw:  # one traced run: its lines are 'file:LINE' strings (parts come already compact)
         table = lines.SetTable()
         raw["tests"], raw["line_sets"] = lines.compact_tests(raw["tests"], table), table.line_sets
@@ -719,11 +751,11 @@ def changed_targets(m, rev):
             if cur.startswith(tuple(p.split("::", 1)[0] for p in test_paths(m))):
                 test_files.add(cur)
                 continue
-            if not cur.endswith(".py") or not cur.startswith(m["package"]):
+            if not lang.for_recording(m).is_source(Path(cur)) or not cur.startswith(m["package"]):
                 continue
             mm = re.match(r"@@ -(\d+)(?:,(\d+))?", l)
             start, n = int(mm[1]), int(mm[2] or 1)
-            fs = fs_cache.setdefault(cur, functions(old_source(m, cur)))
+            fs = fs_cache.setdefault(cur, functions(old_source(m, cur), cur))
             rel = cur[len(m["prefix"]):]
             hit = False
             for ln in (range(start, start + n) if n else range(start, start + 2)):
@@ -744,7 +776,7 @@ def in_source(m, name):
         text = Path(path).read_text(errors="replace")
         if name.split(".")[-1] in text:
             rel = path[len(m["prefix"]):]
-            found += [f"{rel}:{q}" for _, _, q in functions(text) if q == name or q.endswith("." + name)]
+            found += [f"{rel}:{q}" for _, _, q in functions(text, path) if q == name or q.endswith("." + name)]
     return found
 
 
@@ -752,10 +784,10 @@ def resolve(m, targets, unmatched=None):
     """Function names, partial names or path.py:LINE -> memory keys. Names that match nothing go to unmatched."""
     keys = set()
     for t in targets:
-        mm = re.match(r"(.+\.py):(\d+)$", t)
+        mm = FILE_AND_LINE.match(t)
         if mm:
             path = mm[1] if mm[1].startswith(m["prefix"]) else m["prefix"] + mm[1]
-            q = func_at(functions(old_source(m, path)), int(mm[2]))
+            q = func_at(functions(old_source(m, path), path), int(mm[2]))
             keys.add(f"{path[len(m['prefix']):]}:{q or '<module level>'}")
             continue
         found = [k for k in m["functions"] if k.endswith(":" + t) or k.endswith("." + t)] or \
@@ -782,7 +814,7 @@ def tests_for(m, keys, by_file):
     for k in keys:
         rel, q = k.split(":", 1)
         path = m["prefix"] + rel
-        fs = cache.setdefault(rel, functions(old_source(m, path)))
+        fs = cache.setdefault(rel, functions(old_source(m, path), path))
         if q in ("<module level>", "<new file>"):
             out[k] = by_file.tests_in_file(rel)  # anything that runs code in the file
             continue
@@ -859,7 +891,7 @@ def compute_graph_impact(memory, targets=(), diff=None, level="function", cutoff
         dots = [key for (key,) in db.execute("SELECT key FROM dots WHERE kind = 'function'")]
         keys = set()
         for target in targets:
-            if re.match(r"(.+\.py):(\d+)$", target):
+            if FILE_AND_LINE.match(target):
                 keys |= resolve(memory, [target], unmatched)
                 continue
             found = [key for key in dots if key.endswith(":" + target) or key.endswith("." + target)] or \
@@ -936,8 +968,7 @@ def show_graph_impact(memory, res):
               "run 'repomap graph update'.")
     selected = [test["test"] for test in sure] or [test["test"] for test in res["tests"]]
     if selected:
-        more = " …" if len(selected) > 40 else ""
-        print(f"\nRun them:\n  {memory['python']} -m pytest -q " + " ".join(selected[:40]) + more)
+        print(f"\nRun them:\n  {lang.for_recording(memory).run_command(memory, selected)}")
 
 
 def impact(a):
@@ -997,7 +1028,7 @@ def impact(a):
         print(f"\n{len(stale)} library files changed since recording; run `repomap refresh` to update.")
     if tests:
         sel = sorted({t.split('[')[0] for t in tests}) if len(tests) < 40 else sorted(by_tf)
-        print(f"\nRun them:\n  {m['python']} -m pytest -q " + " ".join(sel[:40]) + (" …" if len(sel) > 40 else ""))
+        print(f"\nRun them:\n  {lang.for_recording(m).run_command(m, sel)}")
 
 
 # ---------- refresh ----------
@@ -1037,7 +1068,7 @@ def refresh(a):
     gone = {t for t in test_files if not Path(t).exists()}
     # a changed test file is run whole: the recorded names in it may be gone
     rerun = {t for t in rerun if t.split("::", 1)[0] not in test_files}
-    run_files = {t for t in test_files - gone if t.endswith(".py")}
+    run_files = {t for t in test_files - gone if t.endswith(TEST_FILE_SUFFIXES)}
     targets = sorted({t.split("::", 1)[0] for t in rerun} | run_files) if a.by_file else sorted(rerun | run_files)
     if not targets and not gone:
         res = dict(retraced=0, tests=len(m["tests_map"]), changed_files=[], seconds=round(time.time() - t0, 1))
@@ -1057,7 +1088,7 @@ def refresh(a):
             raw = trace(m, args + keyword, Path(td) / "map.json", progress="Refreshing")
         if raw["exit"] == 4 and args != by_file:  # a recorded test no longer exists (its parameters changed, say)
             args, raw = by_file, trace(m, by_file + keyword, Path(td) / "map2.json", progress="Refreshing")
-    check_ran(raw)
+    check_ran(raw, m)
     # re-traced tests are replaced whole; everyone else keeps their lines, moved to where they are now in each
     # changed file (a line the edit replaced is dropped: no kept test ran a changed function, so it can only be
     # one the edit rewrote without changing what runs)
@@ -1109,7 +1140,7 @@ def status(a):
     stale = sorted(f for f, h in m["hashes"].items() if file_hash(f) != h)
     plan = recompute_plan(m)
     res = dict(tests=len(m["tests_map"]), functions=len(m["functions"]), edges=len(m["edges"]),
-               package=m["package"], commit=m.get("commit"), recorded=m.get("recorded"), changed_files=stale,
+               language=m.get("language", lang.DEFAULT), package=m["package"], commit=m.get("commit"), recorded=m.get("recorded"), changed_files=stale,
                full_retrace_due=plan["full"], full_retrace_reasons=plan["reasons"])
     if getattr(a, "json", False):
         print(json.dumps(res, indent=1))
@@ -1211,7 +1242,8 @@ def graph_show(args):
         meta = dict(db.execute("SELECT key, value FROM meta"))
         source_only = [key for (key,) in db.execute("SELECT key FROM dots WHERE kind = 'function' AND traced = 0 "
                                                      "ORDER BY key")]
-        res = dict(graph.summary(db), commit=meta.get("commit"), built=float(meta.get("built") or 0),
+        res = dict(graph.summary(db), language=meta.get("language", lang.DEFAULT), commit=meta.get("commit"),
+                   built=float(meta.get("built") or 0),
                    changed_since_built=graph.changed_files(db, memory["package"]), full_due=plan["full"],
                    reasons=plan["reasons"], source_only=source_only)
         if args.json:
@@ -1333,7 +1365,7 @@ def ui_data(m):
         at_line = defaultdict(list)
         fidx[f"{rel}:<module level>"] = len(fns)
         fns.append([f"{rel}:<module level>", 0, 0, set()])
-        for s_, e, q in functions(src):
+        for s_, e, q in functions(src, path):
             fidx[f"{rel}:{q}"] = len(fns)
             for n in range(s_, e + 1):
                 at_line[n].append(len(fns))
@@ -1670,6 +1702,9 @@ def main():
     r = sub.add_parser("record")
     r.add_argument("--package", default=None, help="the folder with your code, e.g. src/mypkg (default: the "
                    "package your tests import)")
+    r.add_argument("--language", choices=sorted(lang.ADAPTERS), default=None,
+                   help="the language the tests are in (default: javascript for a Vitest project with package.json "
+                        "and no Python project files, else python)")
     r.add_argument("--tests", nargs="+", default=None, metavar="PATH",
                    help="test folders, files or node ids to run (default: tests/ if there is one, else what pytest finds)")
     r.add_argument("-k", dest="keyword", metavar="EXPRESSION", help="only tests matching this pytest -k expression")
