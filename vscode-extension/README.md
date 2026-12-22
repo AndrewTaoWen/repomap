@@ -26,7 +26,7 @@ It finds `.repomap/` up to 4 folders down, and uses your project's `.venv` or `v
 
 Needs VS Code 1.94+ and Python 3.12+. Also on Open VSX.
 
-TypeScript or JavaScript project? Same steps, in a project whose tests run with Vitest, Jest, Mocha or `node --test`: `repomap record` finds the runner in `package.json`. Needs Node 20.6+ (22.15+ for Mocha and `node --test`).
+Also TypeScript and JavaScript, with Vitest, Jest, Mocha or `node --test` (Node 20.6+).
 
 ## What you get
 
