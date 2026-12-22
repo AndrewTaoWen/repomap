@@ -1408,7 +1408,7 @@ def ui_graph(fidx):
 
     static_edges = set()
     for src, dst, kind in db.execute("SELECT src, dst, kind FROM effective_arrows WHERE source = 'static' AND kind IN "
-                                     "('calls', 'calls_by_name', 'inherits')"):
+                                     "('calls', 'calls_by_name', 'inherits', 'renders')"):
         src_cell, dst_cell = cell(fidx, src), cell(fidx, dst)
         if src_cell is not None and dst_cell is not None and src_cell != dst_cell:
             static_edges.add((src_cell, dst_cell, kind))

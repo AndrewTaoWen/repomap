@@ -145,3 +145,21 @@ test("React hook callbacks and memo components get the same names as in the rewr
   assert.deepEqual(read["page.tsx"].functions.map(([, , name]) => name),
                    ["Page", "Page.useEffect:2", "Page.useEffect:3", "Page.useMemo", "Row"]);
 });
+
+test("a component's JSX tags are 'renders' arrows, through memo and inside callbacks", () => {
+  // a change to Badge must point impact at the components (and so the tests) that render it, even though React,
+  // not the parent, calls it at run time
+  const read = extractStatic(packageOf({
+    "Badge.tsx": "export function Badge({ label }: { label: string }) { return <b>{label}</b>; }\n",
+    "Row.tsx": "import { memo } from 'react';\nimport { Badge } from './Badge';\n" +
+               "export const Row = memo(function Row({ name }: { name: string }) { return <li><Badge label={name} /></li>; });\n",
+    "Page.tsx": "import { Row } from './Row';\nimport { Badge } from './Badge';\n" +
+                "export function Page({ names }: { names: string[] }) {\n" +
+                "  return <ul><Badge label=\"all\"></Badge>{names.map(name => <Row key={name} name={name} />)}</ul>;\n}\n",
+  }));
+  assert.deepEqual(arrowsOf(read, "renders").sort(), [
+    "pkg/Page.tsx:Page -> pkg/Badge.tsx:Badge",
+    "pkg/Page.tsx:Page -> pkg/Row.tsx:Row",
+    "pkg/Row.tsx:Row -> pkg/Badge.tsx:Badge",
+  ]);
+});
