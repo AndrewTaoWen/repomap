@@ -55859,6 +55859,12 @@ var Recorder = class {
     for (const line of shared) kept.lines.add(line);
     if (outcome !== "pass" && kept.outcome === "pass") kept.outcome = outcome;
     this.tests.set(test.id, kept);
+    if (this.renders) {
+      this.renders.endTest();
+      if (test.rows.some((row) => row[7])) {
+        for (const row of test.rows) row[1] = row[2] === null ? 1 : test.rows[row[2]][1] + 1;
+      }
+    }
     this.sinceShare.push(test.id);
     if (STEPS) {
       this.callsOut[test.id] = {
@@ -55966,15 +55972,26 @@ var Recorder = class {
       names2.forEach((name, index3) => note(info.args[name] ??= newSummary(), args[index3]));
     }
     if (STEPS && test.steps < STEPS) {
-      const parentRow = !isRoot && parent?.test === test ? parent.row : null;
+      let parentRow = !isRoot && parent?.test === test ? parent.row : null;
+      const effectParent = isRoot ? void 0 : this.renders?.parentFor(key, test);
+      if (effectParent !== void 0) parentRow = effectParent;
       const depth2 = parentRow === null ? 1 : test.rows[parentRow][1] + 1;
       const shown = VALUES ? Object.fromEntries(names2.map((name, index3) => [name, short(args[index3])])) : null;
       frame.row = test.rows.length;
       test.rows.push([frame.row, depth2, parentRow, key, shown, null, null]);
+      if (effectParent !== void 0) test.rows[frame.row].push({ kind: "effect" });
     }
     test.steps += 1;
     frame.test = test;
     return frame;
+  }
+  /** A row for something that happened without a call, such as a render React skipped. */
+  addRow(key, parentRow, info) {
+    const test = this.test;
+    if (!test || !STEPS || test.steps >= STEPS) return;
+    const depth2 = parentRow === null ? 1 : test.rows[parentRow][1] + 1;
+    test.rows.push([test.rows.length, depth2, parentRow, key, null, null, null, info]);
+    test.steps += 1;
   }
   leave(frame, value2, error) {
     const info = this.functions[frame.key];
@@ -56383,11 +56400,184 @@ function recordProgram(env2 = process.env) {
   });
   return recorder;
 }
+
+// src/repomap/_plugin/js/react.mjs
+var HOOK = "__REACT_DEVTOOLS_GLOBAL_HOOK__";
+var FUNCTION = 0;
+var CLASS = 1;
+var FORWARD_REF = 11;
+var MEMO = 14;
+var SIMPLE_MEMO = 15;
+var COMPONENT_TAGS = /* @__PURE__ */ new Set([FUNCTION, CLASS, FORWARD_REF, SIMPLE_MEMO]);
+var MEMO_TAGS = /* @__PURE__ */ new Set([MEMO, SIMPLE_MEMO]);
+var PERFORMED_WORK = 1;
+var EFFECT_NAME = /\.use(Layout|Insertion)?Effect(:\d+)?$/;
+function componentName2(type) {
+  if (typeof type === "function") return type.displayName || type.name || null;
+  if (type && typeof type === "object") {
+    if (type.displayName) return type.displayName;
+    if (type.type) return componentName2(type.type);
+    if (type.render) return componentName2(type.render);
+  }
+  return null;
+}
+function lastName(key) {
+  const qualified = key.slice(key.indexOf(":") + 1);
+  return qualified.slice(qualified.lastIndexOf(".") + 1);
+}
+function stateOf(fiber) {
+  if (!fiber) return [];
+  if (fiber.tag === CLASS) return fiber.memoizedState == null ? [] : [fiber.memoizedState];
+  const values = [];
+  for (let hook = fiber.memoizedState; hook && typeof hook === "object" && "next" in hook; hook = hook.next) {
+    if (hook.queue && typeof hook.queue === "object" && "lastRenderedState" in hook.queue) values.push(hook.memoizedState);
+  }
+  return values;
+}
+function whyRendered(previous, next) {
+  const reasons = [];
+  const before = previous.memoizedProps ?? {};
+  const after = next.memoizedProps ?? {};
+  for (const name of /* @__PURE__ */ new Set([...Object.keys(before), ...Object.keys(after)])) {
+    if (name !== "children" && !Object.is(before[name], after[name])) reasons.push(`props ${name} changed`);
+  }
+  const oldState = stateOf(previous);
+  const newState = stateOf(next);
+  newState.forEach((value2, index3) => {
+    if (!Object.is(oldState[index3], value2)) {
+      reasons.push(`state ${index3 + 1}: ${short(oldState[index3]).repr} -> ${short(value2).repr}`);
+    }
+  });
+  if (!reasons.length) reasons.push("its parent rendered");
+  return reasons;
+}
+var RenderTracker = class {
+  constructor(recorder) {
+    this.recorder = recorder;
+    this.identity = /* @__PURE__ */ new WeakMap();
+    this.lastCommitted = /* @__PURE__ */ new WeakMap();
+    this.renders = /* @__PURE__ */ new WeakMap();
+    this.keyByName = /* @__PURE__ */ new Map();
+    this.cursor = /* @__PURE__ */ new WeakMap();
+    this.latestRender = /* @__PURE__ */ new Map();
+  }
+  identityOf(fiber) {
+    let found2 = this.identity.get(fiber) ?? (fiber.alternate && this.identity.get(fiber.alternate));
+    const isNew = !found2;
+    if (isNew) found2 = {};
+    this.identity.set(fiber, found2);
+    if (fiber.alternate) this.identity.set(fiber.alternate, found2);
+    return [found2, isNew];
+  }
+  /** React finished a commit: turn the component calls it made into render rows. */
+  commit(root) {
+    const test = this.recorder.test;
+    if (!test || !test.id) return;
+    const start = this.cursor.get(test) ?? 0;
+    const unmatched = [];
+    for (let index3 = start; index3 < test.rows.length; index3 += 1) {
+      if (!test.rows[index3][7]) unmatched.push(index3);
+    }
+    const walk = (fiber, parentRow, parentRendered) => {
+      for (let node = fiber; node; node = node.sibling) {
+        let rowForChildren = parentRow;
+        let renderedHere = parentRendered;
+        if (COMPONENT_TAGS.has(node.tag) || node.tag === MEMO) {
+          const [identity, isNew] = this.identityOf(node);
+          const untouched = this.lastCommitted.get(identity) === node;
+          this.lastCommitted.set(identity, node);
+          const rendered = node.tag !== MEMO && (isNew || !untouched && (node.flags & PERFORMED_WORK) !== 0);
+          const name = componentName2(node.type);
+          if (rendered && name) {
+            const count2 = (this.renders.get(identity) ?? 0) + 1;
+            this.renders.set(identity, count2);
+            const position = unmatched.findIndex((index3) => lastName(test.rows[index3][3]) === name);
+            if (position >= 0) {
+              const index3 = unmatched.splice(position, 1)[0];
+              const row = test.rows[index3];
+              const info = { kind: "render", render: count2 };
+              if (!isNew && node.alternate) info.why = whyRendered(node.alternate, node);
+              const state = stateOf(node);
+              if (state.length) info.state = state.map((value2) => short(value2));
+              row[7] = info;
+              if (parentRow !== null && parentRow < index3) row[2] = parentRow;
+              this.keyByName.set(name, row[3]);
+              this.latestRender.set(row[3], index3);
+              rowForChildren = index3;
+            }
+            renderedHere = true;
+          } else if (!rendered && !isNew && parentRendered && MEMO_TAGS.has(node.tag) && name && this.keyByName.has(name)) {
+            this.recorder.addRow(this.keyByName.get(name), parentRow, { kind: "render", skipped: "memo, same props" });
+            renderedHere = false;
+          } else {
+            renderedHere = false;
+          }
+        }
+        if (node.child) walk(node.child, rowForChildren, renderedHere);
+      }
+    };
+    walk(root.current.child, null, true);
+    this.cursor.set(test, test.rows.length);
+  }
+  /** The parent row for a new call: an effect hangs under its component's latest render, other calls where they
+   *  were made. */
+  parentFor(key, test) {
+    if (!EFFECT_NAME.test(key)) return void 0;
+    const component = key.replace(EFFECT_NAME, "");
+    const row = this.latestRender.get(component);
+    return row !== void 0 && row < test.rows.length ? row : void 0;
+  }
+  endTest() {
+    this.latestRender.clear();
+  }
+};
+function installReactHook(recorder, target = globalThis) {
+  const tracker = new RenderTracker(recorder);
+  recorder.renders = tracker;
+  const existing = target[HOOK];
+  if (existing && typeof existing.onCommitFiberRoot === "function") {
+    const original = existing.onCommitFiberRoot.bind(existing);
+    existing.onCommitFiberRoot = (id, root, ...rest) => {
+      safely(() => tracker.commit(root));
+      return original(id, root, ...rest);
+    };
+    return tracker;
+  }
+  let nextId = 0;
+  target[HOOK] = {
+    supportsFiber: true,
+    isDisabled: false,
+    renderers: /* @__PURE__ */ new Map(),
+    inject(renderer) {
+      nextId += 1;
+      this.renderers.set(nextId, renderer);
+      return nextId;
+    },
+    onCommitFiberRoot(id, root) {
+      safely(() => tracker.commit(root));
+    },
+    onCommitFiberUnmount() {
+    },
+    onPostCommitFiberRoot() {
+    },
+    checkDCE() {
+    }
+  };
+  return tracker;
+}
+function safely(body) {
+  try {
+    body();
+  } catch (error) {
+    if (process.env.REPOMAP_DEBUG) console.error("repomap: could not read a React commit:", error);
+  }
+}
 export {
   GLOBAL,
   PROGRAM,
   Recorder,
   createRecordingTransformer,
+  installReactHook,
   instrument,
   jestGlobalSetup,
   jestGlobalTeardown,

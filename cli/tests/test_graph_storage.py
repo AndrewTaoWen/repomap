@@ -60,3 +60,38 @@ def test_a_graph_from_before_is_moved_over_when_opened(tmp_path):
     kinds = dict(db.execute("SELECT name, type FROM sqlite_master WHERE name IN ('test_calls', 'old_test_calls')"))
     assert kinds == {"test_calls": "view"}
     assert rows_of(graph.connect(path), "t::a") == RUN["rows"], "opening it again changes nothing"
+
+
+def test_react_render_rows_keep_their_kind_and_details(tmp_path):
+    """A React recording's rows carry an 8th field ({kind: render, render: 2, why: [...]}); the graph keeps it as
+    the view's kind column and gives it back with the row, so the Flow panel can show renders and effects."""
+    run = dict(RUN, rows=RUN["rows"] + [
+        [3, 1, None, "ui/Page.tsx:Page", {}, None, None, {"kind": "render", "render": 2, "why": ["props id changed"]}],
+        [4, 2, 3, "ui/Page.tsx:Page.useEffect", {}, None, None, {"kind": "effect"}]])
+    db = graph.connect(tmp_path / "graph.db")
+    with db:
+        graph.put_runtime(db, MEMORY, {"t::react": run})
+
+    rows = graph.test_calls(db, "t::react")
+    assert "kind" not in rows[0]  # plain calls read back exactly as before
+    assert rows[3]["kind"] == "render" and rows[3]["info"] == {"render": 2, "why": ["props id changed"]}
+    assert rows[4]["kind"] == "effect" and rows[4]["info"] == {}
+    kinds = [kind for (kind,) in db.execute("SELECT kind FROM test_calls WHERE test = 't::react' ORDER BY seq")]
+    assert kinds == ["call", "call", "call", "render", "effect"]
+
+
+def test_a_graph_from_before_react_rows_gets_the_new_column_when_opened(tmp_path):
+    """A graph.db built before render rows has no 'info' column; opening it adds one and its rows read as calls."""
+    path = tmp_path / "graph.db"
+    old = sqlite3.connect(path)
+    old.executescript(graph.SCHEMA.replace("raised INT, info INT,", "raised INT,").replace(
+        "x.text AS raised, COALESCE(json_extract(i.text, '$.kind'), 'call') AS kind, i.text AS info", "x.text AS raised")
+        .replace("\n    LEFT JOIN strings i ON i.id = c.info;", ";"))
+    assert "info" not in [row[1] for row in old.execute("PRAGMA table_info(call_rows)")]
+    old.close()
+
+    db = graph.connect(path)
+    with db:
+        graph.put_runtime(db, MEMORY, {"t::a": RUN})
+    assert rows_of(db, "t::a") == RUN["rows"]
+    assert {kind for (kind,) in db.execute("SELECT kind FROM test_calls")} == {"call"}

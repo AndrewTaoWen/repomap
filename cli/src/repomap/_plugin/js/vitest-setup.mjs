@@ -3,7 +3,7 @@
 import { afterAll, afterEach, beforeEach } from "vitest";
 import { randomUUID } from "node:crypto";
 import path from "node:path";
-import { GLOBAL, Recorder, vitestTestId } from "./repomap-js.mjs";
+import { GLOBAL, installReactHook, Recorder, vitestTestId } from "./repomap-js.mjs";
 
 const PACKAGE = process.env.REPOMAP_ROOT;
 const PROJECT = process.env.REPOMAP_PROJECT;
@@ -11,6 +11,9 @@ const PIECES = process.env.REPOMAP_PIECES;
 
 // one recorder per test file: the file's imports, which run before its tests, are recorded as lines outside any test
 const recorder = (globalThis[GLOBAL] = new Recorder(path.basename(PACKAGE)));
+
+// React reads its DevTools hook when react-dom loads, which is after this file: renders become rows (react.mjs)
+installReactHook(recorder);
 
 beforeEach(context => {
   recorder.beginTest(vitestTestId(context.task, PROJECT));

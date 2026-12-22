@@ -8,6 +8,8 @@
 //   edges      [[caller, callee], ...]; the caller is "<test>" for calls made from test code
 //   calls      {test id: {"steps", "truncated", "call_seq", "teardown_seq",
 //                         "rows": [[seq, depth, parent_seq, function, args, ret, raised], ...]}}
+//              a row may have an 8th field saying what kind of step it is, for React: {kind: "render" | "effect", ...}
+//              (see react.mjs); rows without one are plain calls
 //
 // Call order with async code (docs/typescript-design.md, D5): each call runs inside AsyncLocalStorage holding its own
 // row, so code that runs later (after an await, in a timer, in Promise.all) still knows which call it belongs to.
@@ -72,6 +74,14 @@ export class Recorder {
     for (const line of shared) kept.lines.add(line);
     if (outcome !== "pass" && kept.outcome === "pass") kept.outcome = outcome;
     this.tests.set(test.id, kept);
+
+    // React renders were moved under the component that rendered them: work their depths out again
+    if (this.renders) {
+      this.renders.endTest();
+      if (test.rows.some(row => row[7])) {
+        for (const row of test.rows) row[1] = row[2] === null ? 1 : test.rows[row[2]][1] + 1;
+      }
+    }
     this.sinceShare.push(test.id);
     if (STEPS) {
       this.callsOut[test.id] = { steps: test.steps, truncated: test.steps > STEPS, rows: test.rows,
@@ -170,15 +180,27 @@ export class Recorder {
 
     // call order: one row per call, while under the cap
     if (STEPS && test.steps < STEPS) {
-      const parentRow = !isRoot && parent?.test === test ? parent.row : null;
+      let parentRow = !isRoot && parent?.test === test ? parent.row : null;
+      const effectParent = isRoot ? undefined : this.renders?.parentFor(key, test);
+      if (effectParent !== undefined) parentRow = effectParent;
       const depth = parentRow === null ? 1 : test.rows[parentRow][1] + 1;
       const shown = VALUES ? Object.fromEntries(names.map((name, index) => [name, short(args[index])])) : null;
       frame.row = test.rows.length;
       test.rows.push([frame.row, depth, parentRow, key, shown, null, null]);
+      if (effectParent !== undefined) test.rows[frame.row].push({ kind: "effect" });
     }
     test.steps += 1;
     frame.test = test;
     return frame;
+  }
+
+  /** A row for something that happened without a call, such as a render React skipped. */
+  addRow(key, parentRow, info) {
+    const test = this.test;
+    if (!test || !STEPS || test.steps >= STEPS) return;
+    const depth = parentRow === null ? 1 : test.rows[parentRow][1] + 1;
+    test.rows.push([test.rows.length, depth, parentRow, key, null, null, null, info]);
+    test.steps += 1;
   }
 
   leave(frame, value, error) {
