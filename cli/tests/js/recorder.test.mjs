@@ -136,3 +136,36 @@ test("the call order stops at the cap and says it was cut", async () => {
   assert.equal(run.steps, 10);
   assert.equal(run.truncated, true);
 });
+
+test("lines run outside any test are credited to the tests that ran since, then start over", () => {
+  // a test file's imports and beforeAll hooks run before its tests, for all of them, but not for the next file
+  const recorder = new Recorder("pkg");
+  recorder.line("pkg/setup.ts", 1);
+  recorder.beginTest("a::one");
+  recorder.endTest("pass");
+  recorder.shareOutsideLines();
+  recorder.beginTest("b::two");
+  recorder.endTest("pass");
+  recorder.shareOutsideLines();
+  const tests = recorder.output().tests;
+  assert.deepEqual(tests["a::one"].lines, ["pkg/setup.ts:1"]);
+  assert.deepEqual(tests["b::two"].lines, []);
+});
+
+test("outputs from several test files merge into one, adding up counts and summaries", async () => {
+  // each Vitest file writes its own output; repomap reads one
+  const { mergeOutputs } = await import("../../src/repomap/_plugin/js/recorder.mjs");
+  const piece = id => {
+    const recorder = new Recorder("pkg");
+    const f = wrap(recorder, "pkg/a.ts:f", ["x"], x => x);
+    recorder.beginTest(id);
+    f(0);
+    recorder.endTest("pass");
+    return recorder.output();
+  };
+  const merged = mergeOutputs([piece("a::one"), piece("b::two")]);
+  assert.deepEqual(Object.keys(merged.tests).sort(), ["a::one", "b::two"]);
+  assert.equal(merged.functions["pkg/a.ts:f"].calls, 2);
+  assert.equal(merged.functions["pkg/a.ts:f"].args.x.flags.zero, 2);
+  assert.deepEqual(merged.edges, [["<test>", "pkg/a.ts:f"]]);
+});

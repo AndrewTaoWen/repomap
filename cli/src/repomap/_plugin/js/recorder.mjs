@@ -33,6 +33,8 @@ export class Recorder {
     this.edges = new Set(); // "caller\u0000callee"
     this.callsOut = {}; // test id -> call order of that test
     this.test = null; // the running test: {id, lines, rows, steps, callsPerFunction, phaseSeq}
+    this.outside = new Set(); // lines run outside any test (imports, beforeAll hooks) since the last share
+    this.sinceShare = []; // tests that ended since the last share
   }
 
   // ---------- test start and end (called by a runner adapter) ----------
@@ -57,6 +59,7 @@ export class Recorder {
     for (const line of shared) kept.lines.add(line);
     if (outcome !== "pass" && kept.outcome === "pass") kept.outcome = outcome;
     this.tests.set(test.id, kept);
+    this.sinceShare.push(test.id);
     if (STEPS) {
       this.callsOut[test.id] = { steps: test.steps, truncated: test.steps > STEPS, rows: test.rows,
                                  call_seq: test.phaseSeq.call, teardown_seq: test.phaseSeq.teardown };
@@ -86,7 +89,19 @@ export class Recorder {
 
   /** A line of package code ran. */
   line(file, number) {
-    this.test?.lines.add(`${file}:${number}`);
+    (this.test ? this.test.lines : this.outside).add(`${file}:${number}`);
+  }
+
+  /** Credit lines that ran outside any test (a test file's imports, its beforeAll hooks) to every test that ended
+   *  since the last call, then start over. A runner adapter calls it when a test file is done: those lines ran for
+   *  the file's tests, the way Python credits module- and class-scoped fixtures. */
+  shareOutsideLines() {
+    for (const id of this.sinceShare) {
+      const test = this.tests.get(id);
+      for (const line of this.outside) test.lines.add(line);
+    }
+    this.outside = new Set();
+    this.sinceShare = [];
   }
 
   /** Run one call of a package function: 'body' is the function's original code, 'names' its parameter names and
@@ -176,4 +191,35 @@ export class Recorder {
   write(path) {
     writeFileSync(path, JSON.stringify(this.output()));
   }
+}
+
+/** Several outputs (one per test file or worker) as one: tests, calls and edges side by side, function counts and
+ *  value summaries added up. */
+export function mergeOutputs(outputs) {
+  const merged = { root: outputs[0]?.root ?? "", tests: {}, functions: {}, edges: [], calls: {} };
+  const edges = new Set();
+  const add = (into, from) => { for (const [key, value] of Object.entries(from)) into[key] = (into[key] ?? 0) + value; };
+  const addSummary = (into, from) => { add(into.types, from.types); add(into.flags, from.flags); };
+
+  for (const output of outputs) {
+    Object.assign(merged.tests, output.tests);
+    Object.assign(merged.calls, output.calls);
+    for (const [caller, callee] of output.edges) edges.add(`${caller}\u0000${callee}`);
+    for (const [key, info] of Object.entries(output.functions)) {
+      const kept = merged.functions[key];
+      if (!kept) {
+        merged.functions[key] = structuredClone(info);
+        continue;
+      }
+      kept.calls += info.calls;
+      add(kept.raises, info.raises);
+      addSummary(kept.returns, info.returns);
+      for (const [name, summary] of Object.entries(info.args)) {
+        if (kept.args[name]) addSummary(kept.args[name], summary);
+        else kept.args[name] = structuredClone(summary);
+      }
+    }
+  }
+  merged.edges = [...edges].map(edge => edge.split("\u0000")).sort((a, b) => (a.join() < b.join() ? -1 : 1));
+  return merged;
 }

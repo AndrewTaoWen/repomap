@@ -1,4 +1,5 @@
 // What the bundle (repomap-js.mjs) exports: the recorder that runs in test processes and the rewriter that calls it.
 // Runner adapters import these from the bundle, so a user's project needs no npm packages of ours.
 export { GLOBAL, instrument } from "./instrument.mjs";
-export { Recorder } from "./recorder.mjs";
+export { Recorder, mergeOutputs } from "./recorder.mjs";
+export { repomapPlugin, vitestTestId } from "./vitest.mjs";

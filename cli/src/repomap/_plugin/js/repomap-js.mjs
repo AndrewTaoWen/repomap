@@ -55678,6 +55678,8 @@ var Recorder = class {
     this.edges = /* @__PURE__ */ new Set();
     this.callsOut = {};
     this.test = null;
+    this.outside = /* @__PURE__ */ new Set();
+    this.sinceShare = [];
   }
   // ---------- test start and end (called by a runner adapter) ----------
   /** A test starts: lines and calls from now on belong to it. */
@@ -55704,6 +55706,7 @@ var Recorder = class {
     for (const line of shared) kept.lines.add(line);
     if (outcome !== "pass" && kept.outcome === "pass") kept.outcome = outcome;
     this.tests.set(test.id, kept);
+    this.sinceShare.push(test.id);
     if (STEPS) {
       this.callsOut[test.id] = {
         steps: test.steps,
@@ -55747,7 +55750,18 @@ var Recorder = class {
   // ---------- called by rewritten code ----------
   /** A line of package code ran. */
   line(file3, number) {
-    this.test?.lines.add(`${file3}:${number}`);
+    (this.test ? this.test.lines : this.outside).add(`${file3}:${number}`);
+  }
+  /** Credit lines that ran outside any test (a test file's imports, its beforeAll hooks) to every test that ended
+   *  since the last call, then start over. A runner adapter calls it when a test file is done: those lines ran for
+   *  the file's tests, the way Python credits module- and class-scoped fixtures. */
+  shareOutsideLines() {
+    for (const id of this.sinceShare) {
+      const test = this.tests.get(id);
+      for (const line of this.outside) test.lines.add(line);
+    }
+    this.outside = /* @__PURE__ */ new Set();
+    this.sinceShare = [];
   }
   /** Run one call of a package function: 'body' is the function's original code, 'names' its parameter names and
    *  'args' the values it was called with. Returns what the body returns. */
@@ -55830,8 +55844,66 @@ var Recorder = class {
     writeFileSync(path8, JSON.stringify(this.output()));
   }
 };
+function mergeOutputs(outputs) {
+  const merged = { root: outputs[0]?.root ?? "", tests: {}, functions: {}, edges: [], calls: {} };
+  const edges = /* @__PURE__ */ new Set();
+  const add = (into, from) => {
+    for (const [key, value2] of Object.entries(from)) into[key] = (into[key] ?? 0) + value2;
+  };
+  const addSummary = (into, from) => {
+    add(into.types, from.types);
+    add(into.flags, from.flags);
+  };
+  for (const output of outputs) {
+    Object.assign(merged.tests, output.tests);
+    Object.assign(merged.calls, output.calls);
+    for (const [caller, callee] of output.edges) edges.add(`${caller}\0${callee}`);
+    for (const [key, info] of Object.entries(output.functions)) {
+      const kept = merged.functions[key];
+      if (!kept) {
+        merged.functions[key] = structuredClone(info);
+        continue;
+      }
+      kept.calls += info.calls;
+      add(kept.raises, info.raises);
+      addSummary(kept.returns, info.returns);
+      for (const [name, summary] of Object.entries(info.args)) {
+        if (kept.args[name]) addSummary(kept.args[name], summary);
+        else kept.args[name] = structuredClone(summary);
+      }
+    }
+  }
+  merged.edges = [...edges].map((edge) => edge.split("\0")).sort((a, b2) => a.join() < b2.join() ? -1 : 1);
+  return merged;
+}
+
+// src/repomap/_plugin/js/vitest.mjs
+function repomapPlugin(packageRoot) {
+  return {
+    name: "repomap-record",
+    enforce: "post",
+    transform(code2, id) {
+      const filename = id.split("?")[0];
+      if (filename.includes("/node_modules/") || !filename.startsWith(packageRoot)) return null;
+      const result = instrument(code2, { filename, map: this.getCombinedSourcemap(), packageRoot });
+      return result && { code: result.code, map: result.map };
+    }
+  };
+}
+function vitestTestId(task, projectRoot) {
+  const names2 = [task.name];
+  for (let suite = task.suite; suite && suite.type === "suite" && suite.name && suite !== task.file; suite = suite.suite) {
+    names2.unshift(suite.name);
+  }
+  const filepath = task.file?.filepath ?? "";
+  const relative = filepath.startsWith(projectRoot + "/") ? filepath.slice(projectRoot.length + 1) : filepath;
+  return [relative, ...names2].join("::");
+}
 export {
   GLOBAL,
   Recorder,
-  instrument
+  instrument,
+  mergeOutputs,
+  repomapPlugin,
+  vitestTestId
 };
