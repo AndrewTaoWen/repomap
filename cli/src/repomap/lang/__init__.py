@@ -5,7 +5,7 @@ the same for every language. What differs is how the tests are run under the tra
 code, how to check that a changed file still parses, how to tell that the test runner could not run at all, and
 where to find the project's interpreter. Each language answers those questions in its own module here.
 
-Python, and JavaScript/TypeScript tested with Vitest. A recording made before languages were told apart is Python.
+Python, and JavaScript/TypeScript (whose test runners are in lang/vitest.py and the like). A recording made before languages were told apart is Python.
 """
 from pathlib import Path
 

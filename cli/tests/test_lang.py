@@ -177,3 +177,25 @@ def test_refresh_runs_single_vitest_tests_by_name_but_whole_files_as_files(tmp_p
 
     by_file, _ = lang.javascript.traced_test_command(memory, ["tests/a.test.ts"], tmp_path / "out.json")
     assert "-t" not in by_file
+
+
+def test_a_js_recording_without_a_runner_is_a_vitest_recording():
+    """JS recordings made before runners were told apart were all made with Vitest, so they must keep working."""
+    assert lang.javascript.runner_for({}) is lang.vitest
+    assert lang.javascript.runner_for({"runner": "vitest"}) is lang.vitest
+
+
+def test_an_unknown_runner_stops_with_the_ones_repomap_knows():
+    """A recording made with a runner this version can't drive stops with a message, not a KeyError."""
+    with pytest.raises(SystemExit, match="'karma'.*vitest"):
+        lang.javascript.runner_for({"runner": "karma"})
+
+
+def test_the_runner_is_read_from_package_json(tmp_path):
+    """record picks the runner the project lists in package.json; a project with none isn't a JS project to it."""
+    (tmp_path / "package.json").write_text('{"devDependencies": {"vitest": "5.1.2"}}')
+    assert lang.javascript.detect_runner(tmp_path) == "vitest"
+
+    (tmp_path / "package.json").write_text('{"devDependencies": {"left-pad": "1.0.0"}}')
+    assert lang.javascript.detect_runner(tmp_path) is None
+    assert not lang.javascript.is_project(tmp_path)
