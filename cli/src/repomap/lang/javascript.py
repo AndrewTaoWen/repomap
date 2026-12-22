@@ -66,7 +66,8 @@ def recorder_env(memory, out, extra_env=None):
 
 def traced_test_command(memory, test_args, out, plugin=None, extra_env=None):
     """The command and environment that run 'test_args' under the recorder, with the recording's runner."""
-    if plugin:
+    # 'repomap call --from' needs no plugin here: the recorder replays the call when REPOMAP_REPLAY is set
+    if plugin and plugin != "repomap_replay":
         raise SystemExit(f"'{plugin}' isn't available for JavaScript projects yet.")
     return runner_for(memory).traced_test_command(memory, test_args, out, extra_env)
 

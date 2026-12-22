@@ -1556,8 +1556,6 @@ def call(a):
     memory = json.loads(MEM.read_text()) if MEM.exists() else unrecorded_memory()
     if a.package:
         memory["package"] = a.package.rstrip("/")
-    if a.test and memory.get("language") == lang.javascript.NAME:
-        sys.exit("repomap call --from doesn't work for TypeScript/JavaScript projects yet.")
     if a.test:
         if not MEM.exists():
             sys.exit("repomap call --from needs a recording. Run 'repomap record' first.")
@@ -1786,7 +1784,8 @@ def main():
     c.add_argument("--json", action="store_true")
     c.add_argument("--from", dest="test", metavar="TEST", help="re-run this recorded test up to a call of --function, "
                    "and use your values there instead of the test's")
-    c.add_argument("--function", metavar="KEY", help="with --from: the function, e.g. taskboard/forms.py:parse_due")
+    c.add_argument("--function", metavar="KEY", help="with --from: the function, e.g. taskboard/forms.py:parse_due "
+                   "or shopkit/cart.ts:Cart.add")
     c.add_argument("--nth", type=int, default=1, help="with --from: which of its calls in that test (default 1)")
     c.add_argument("--set", action="append", default=[], metavar="NAME=EXPR", help="with --from: a value to use "
                    "instead of the test's; may be repeated. The others stay the test's own objects")
