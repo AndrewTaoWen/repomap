@@ -1,4 +1,5 @@
-"""'repomap record' on a React project (examples/shopkit-react: Vitest, React Testing Library, jsdom). This first
+"""'repomap record' on a React project: examples/shopkit-react (Vitest, React Testing Library, jsdom) and the same app
+under Jest (examples/shopkit-react-jest: ts-jest, jest-environment-jsdom). Every check runs on both. This first
 check is about plain calls: JSX compiles to function calls, so the recorder already sees each component as a function.
 On top of that, React's commits turn those calls into render rows (react.mjs): nested the way the page is, with
 state and the reason for each re-render."""
@@ -8,11 +9,12 @@ import pytest
 
 from conftest import CLI, git
 
-EXAMPLE = CLI / "examples" / "shopkit-react"
+EXAMPLES = CLI / "examples"
+EXAMPLE = EXAMPLES / "shopkit-react"
 EXPECTED = json.loads((EXAMPLE / "expected.json").read_text())["tests"]
+RUNNERS = {"vitest": "shopkit-react", "jest": "shopkit-react-jest"}
 
-pytestmark = pytest.mark.skipif(not shutil.which("node") or not (EXAMPLE / "node_modules").exists(),
-                                reason="needs Node and 'npm ci' in examples/shopkit-react")
+pytestmark = pytest.mark.skipif(not shutil.which("node"), reason="needs Node")
 
 
 def repomap(cwd, *args):
@@ -22,12 +24,15 @@ def repomap(cwd, *args):
                           env=env, check=True).stdout
 
 
-@pytest.fixture(scope="module")
-def recorded(tmp_path_factory):
-    """shopkit-react in a fresh git repo, recorded with no options."""
-    project = tmp_path_factory.mktemp("react") / "shopkit-react"
-    shutil.copytree(EXAMPLE, project, ignore=shutil.ignore_patterns("node_modules", ".repomap"))
-    (project / "node_modules").symlink_to(EXAMPLE / "node_modules")
+@pytest.fixture(scope="module", params=list(RUNNERS))
+def recorded(request, tmp_path_factory):
+    """The example for one runner in a fresh git repo, recorded with no options."""
+    example = EXAMPLES / RUNNERS[request.param]
+    if not (example / "node_modules").exists():
+        pytest.skip(f"needs 'npm ci' in examples/{example.name}")
+    project = tmp_path_factory.mktemp(request.param) / example.name
+    shutil.copytree(example, project, ignore=shutil.ignore_patterns("node_modules", ".repomap"))
+    (project / "node_modules").symlink_to(example / "node_modules")
     git(project, "init", "-q")
     git(project, "add", "-A")
     git(project, "commit", "-qm", "init")
@@ -37,6 +42,20 @@ def recorded(tmp_path_factory):
 
 def calls_of(project):
     return json.loads((project / ".repomap" / "calls.json").read_text())
+
+
+def test_the_jest_copy_has_the_same_app_and_tests():
+    """shopkit-react-jest must stay the same app with the same tests, so both runners are checked against one
+    expected.json: only the test imports differ ('@jest/globals', jest.fn)."""
+    jest = EXAMPLES / "shopkit-react-jest"
+    for source in (EXAMPLE / "src").rglob("*.ts*"):
+        assert (jest / source.relative_to(EXAMPLE)).read_text() == source.read_text(), source.name
+    assert (jest / "expected.json").read_text() == (EXAMPLE / "expected.json").read_text()
+    for test in (EXAMPLE / "tests").iterdir():
+        vitest_text = test.read_text().replace("vi.fn()", "jest.fn()")
+        same_lines = [line for line in vitest_text.splitlines() if "from \"vitest\"" not in line]
+        assert [line for line in (jest / "tests" / test.name).read_text().splitlines()
+                if "from \"@jest/globals\"" not in line] == same_lines, test.name
 
 
 def test_a_react_project_is_found_without_options(recorded):

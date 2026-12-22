@@ -15,6 +15,8 @@ import { mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "nod
 import { createRequire } from "node:module";
 import path from "node:path";
 import { GLOBAL, instrument } from "./instrument.mjs";
+import { installReactHook } from "./react.mjs";
+import { recordUserActions } from "./testing-library.mjs";
 import { Recorder, mergeOutputs } from "./recorder.mjs";
 
 // the describe block Jest wraps every test file in; it isn't part of a test's name
@@ -91,6 +93,13 @@ export function recordingEnvironment(Base) {
       this.recorder = new Recorder(path.basename(process.env.REPOMAP_ROOT ?? ""));
       this.global[GLOBAL] = this.recorder;
       this.failed = false;
+
+      // React: each test file has its own global and loads its own react-dom, which reads this hook (react.mjs)
+      installReactHook(this.recorder, this.global);
+
+      // Testing Library: the setup file 'steps.cjs' loads the packages through Jest and hands them here
+      // (testing-library.mjs), since the test's modules live in Jest's registry, not ours
+      this.global.__repomapRecordUserActions = modules => recordUserActions(() => this.recorder, modules);
     }
 
     async handleTestEvent(event, state) {
