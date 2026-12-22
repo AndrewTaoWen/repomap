@@ -77,6 +77,49 @@ function shiftOneLine(map) {
   return { ...map, mappings: ";" + map.mappings };
 }
 
+/** Whether a statement only declares a function ('function f() {}', 'export function f() {}'): declaring it runs
+ *  none of its code, so its first line must not count as run when the module loads. */
+function isFunctionDeclaration(statement) {
+  if (statement.type === "FunctionDeclaration") return true;
+  return (statement.type === "ExportNamedDeclaration" || statement.type === "ExportDefaultDeclaration") &&
+    statement.declaration?.type === "FunctionDeclaration";
+}
+
+// Statements compilers add next to the code they compile. esbuild: '__name(fn, "fn")' (keepNames),
+// '__export(exports, {...})' and 'module.exports = __toCommonJS(...)'; tsc (ts-jest): 'exports.fn = fn;'. Their
+// source maps point at the function or export they belong to, so a line call for them would claim a function's
+// first line ran when the module loaded.
+const BOOKKEEPING = new Set(["__name", "__export", "__toCommonJS"]);
+
+/** Whether a statement is compiler bookkeeping, rather than code the project wrote. */
+function isCompilerBookkeeping(statement) {
+  if (statement.type !== "ExpressionStatement") return false;
+  let expression = statement.expression;
+
+  // 'exports.fn = fn': tsc exporting a declared function by name
+  if (expression.type === "AssignmentExpression" && expression.right.type === "Identifier" &&
+      expression.left.type === "MemberExpression" && expression.left.object.type === "Identifier" &&
+      expression.left.object.name === "exports") {
+    return true;
+  }
+
+  if (expression.type === "AssignmentExpression") expression = expression.right;
+  return expression.type === "CallExpression" && expression.callee.type === "Identifier" &&
+    BOOKKEEPING.has(expression.callee.name);
+}
+
+/** Whether a function is one of the getters esbuild writes when it compiles ES exports to CommonJS (as tsx does
+ *  for required files): '__export(exports, { Cart: () => Cart })'. Its source map points at the exported class or
+ *  function, so without this check it would be recorded as a second function of that name. */
+function isExportGetter(functionPath) {
+  const property = functionPath.parentPath;
+  const object = property?.parentPath;
+  const call = object?.parentPath;
+  return Boolean(property?.isObjectProperty() && property.node.value === functionPath.node && object.isObjectExpression() &&
+                 call?.isCallExpression() && call.node.arguments[1] === object.node &&
+                 call.node.callee.type === "Identifier" && call.node.callee.name === "__export");
+}
+
 function recordingPlugin({ types: t }, original) {
   const recorder = () => t.identifier(GLOBAL);
 
@@ -93,7 +136,8 @@ function recordingPlugin({ types: t }, original) {
     const out = [];
     let last = null;
     for (const statement of statements) {
-      const marker = statement.type === "FunctionDeclaration" ? null : lineStatement(statement);
+      const marker = isFunctionDeclaration(statement) || isCompilerBookkeeping(statement)
+        ? null : lineStatement(statement);
       const key = marker && `${marker.expression.arguments[0].value}:${marker.expression.arguments[1].value}`;
       if (marker && key !== last) out.push(marker);
       if (marker) last = key;
@@ -119,6 +163,7 @@ function recordingPlugin({ types: t }, original) {
       },
       Function: {
         enter(functionPath) {
+          if (isExportGetter(functionPath)) return;
           const where = original(functionPath.node.loc?.start);
           if (!where) return;
           functionPath.setData("repomap:name", qualifiedName(functionPath, where.line));

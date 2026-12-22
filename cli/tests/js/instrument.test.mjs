@@ -152,3 +152,30 @@ test("an arrow that esbuild wraps to keep its name ('keepNames', as tsx compiles
 
   assert.deepEqual(keysCalled(recorder, "t::kept"), ["pkg/mod.ts:half"]);
 });
+
+test("loading a module doesn't count a declared function's first line as run", async () => {
+  // impact picks the tests that ran a function's lines; a test that only imports the module must not be one of them
+  const [, recorder] = await load([
+    "export function never(x: number) {",   // 1
+    "  return x;",                           // 2
+    "}",                                     // 3
+    "export const LIMIT = 3;",               // 4
+  ].join("\n"));
+
+  assert.deepEqual([...recorder.outside].sort(), ["pkg/mod.ts:4"]);
+});
+
+test("esbuild's bookkeeping calls don't count as lines run", async () => {
+  // tsx compiles with keepNames, adding '__name(fn, \"fn\")' after each function, mapped to the function's line
+  const [, recorder] = await load("export function kept(x: number) {\n  return x;\n}\n", "mod.ts", { keepNames: true });
+  assert.deepEqual([...recorder.outside], []);
+});
+
+test("tsc's 'exports.fn = fn' doesn't count as running fn's first line", async () => {
+  // ts-jest compiles to CommonJS with tsc, which exports each function by name, mapped to its declaration
+  const { instrument } = await import("../../src/repomap/_plugin/js/instrument.mjs");
+  const filename = path.join(PACKAGE, "cjs.ts");
+  const code = 'exports.half = half;\nfunction half(x) {\n  return x / 2;\n}\n';
+  const rewritten = instrument(code, { filename, packageRoot: PACKAGE });
+  assert.doesNotMatch(rewritten.code.split("function half")[0], /\.line\(/);
+});
