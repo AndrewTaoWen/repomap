@@ -1576,12 +1576,11 @@ def call(a):
 
 
 def trace_command(a):
-    """'repomap trace -- CMD': trace a Python command or script and save it as a run for the Flow view
-    (repomap.runs)."""
+    """'repomap trace -- CMD': trace a Python command or script, or a Node program in a TypeScript/JavaScript
+    project, and save it as a run for the Flow view (repomap.runs)."""
     import shlex
     from . import runs
-    memory = json.loads(MEM.read_text()) if MEM.exists() else \
-        dict(package=guess_package(), python=guess_python(), trace_opts={})
+    memory = json.loads(MEM.read_text()) if MEM.exists() else unrecorded_memory()
     if a.package:
         memory["package"] = a.package.rstrip("/")
     memory["trace_opts"] = {**memory.get("trace_opts", {}), "steps": a.steps}
@@ -1789,9 +1788,10 @@ def main():
     c.add_argument("--nth", type=int, default=1, help="with --from: which of its calls in that test (default 1)")
     c.add_argument("--set", action="append", default=[], metavar="NAME=EXPR", help="with --from: a value to use "
                    "instead of the test's; may be repeated. The others stay the test's own objects")
-    t = sub.add_parser("trace", help="trace a Python command or script, to follow in the Flow view")
+    t = sub.add_parser("trace", help="trace a Python command or script, or a Node program, to follow in the Flow view")
     t.add_argument("command", nargs=argparse.REMAINDER, help="after '--': python script.py ARGS, python -m MODULE "
-                   "ARGS, or an installed Python command")
+                   "ARGS, or an installed Python command; in a TypeScript/JavaScript project node script.js ARGS or "
+                   "npx tsx script.ts ARGS")
     t.add_argument("--steps", type=int, default=2000, help="calls kept, in order (default 2000)")
     t.add_argument("--package", default=None, help="the package to trace (default: the recorded one, or a guess)")
     t.add_argument("--json", action="store_true")

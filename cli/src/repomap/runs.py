@@ -11,6 +11,9 @@ saves the calls in .repomap/runs.json under 'call::MODULE:EXPR'. Runs are kept a
 count as tests for impact, test picking, lenses or metrics, and recording or updating the graph leaves them alone.
 Calling the same expression again replaces its run.
 
+In a TypeScript/JavaScript project, 'repomap trace -- node script.js' (or '-- npx tsx script.ts') runs the Node program
+with repomap's recorder loaded after the project's own loader, and saves it the same way.
+
 'repomap trace -- CMD' runs a Python script ('python x.py ...', or just 'x.py ...'), a module ('python -m pkg ...') or an
 installed Python command (a console script such as 'flask ...') inside one traced test, with sys.argv set to CMD, and
 saves it under 'run::CMD' with its exit code and the last of its output.
@@ -186,12 +189,39 @@ def _record(name, source, memory, trace, fail, write_test=None, refuse=None, **d
 def command(argv, memory, trace):
     """Trace a Python command and save it as a run, like call()."""
     import shlex
+    if memory.get("language") == "javascript":
+        return command_javascript(argv, memory)
     module, script, program_argv = parse_command(argv)
     name = COMMAND_PREFIX + shlex.join(argv)
     return _record(name, lambda result_path: COMMAND_FILE.format(argv=program_argv, module=module, script=script,
                                                                  result_path=result_path),
                    memory, trace, f"repomap trace: {shlex.join(argv)} did not start with {memory['python']}.",
                    command=list(argv))
+
+
+def command_javascript(argv, memory):
+    """command() for a TypeScript or JavaScript project: a Node program ('node x.js', 'npx tsx x.ts'), run with
+    repomap's recorder loaded (_plugin/js/trace.mjs), saved as a run with its exit code and the last of its output."""
+    import shlex, subprocess
+    from .lang import javascript
+    with tempfile.TemporaryDirectory() as folder:
+        out, result_path = Path(folder) / "map.json", Path(folder) / "result.json"
+        cmd, env = javascript.trace_command(argv, memory, out, result_path)
+        finished = subprocess.run(cmd, env=env, capture_output=True, text=True)
+        try:
+            raw = json.loads(out.read_text())
+            result = json.loads(result_path.read_text())
+        except (OSError, ValueError):
+            sys.exit(f"repomap trace: {shlex.join(argv)} did not start.\n{(finished.stdout + finished.stderr)[-2000:]}")
+
+    result["output"] = (finished.stdout + finished.stderr)[-2000:]
+    recorded = raw.get("calls", {}).get("program") or {"steps": 0, "truncated": False, "rows": []}
+    name = COMMAND_PREFIX + shlex.join(argv)
+    run = dict(recorded, command=list(argv), result=result, made=time.time())
+    runs = load()
+    runs[name] = run
+    save(runs)
+    return dict(run, name=name)
 
 
 def call(spec, memory, trace):

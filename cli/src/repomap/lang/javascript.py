@@ -264,6 +264,52 @@ def call_test_file(memory, module_file, expression, result_path):
     return test_file
 
 
+# Node flags that take the next word as their value, so the script is the first word after them
+NODE_FLAGS_WITH_VALUE = {"--import", "--require", "-r", "--loader", "--experimental-loader", "--conditions", "-C",
+                         "--env-file", "--input-type", "--stack-size", "--max-old-space-size"}
+
+
+def trace_command(argv, memory, out, result_path):
+    """The command and environment that run a Node program ('node [flags] script args', 'tsx script args', or either
+    after 'npx') with every package file recorded (_plugin/js/trace.mjs), as one run written to 'out'. How the
+    program ended goes to 'result_path'. Stops for anything that isn't a Node program."""
+    words = list(argv)
+    if words[:1] == ["npx"]:
+        words = words[1:]
+    if not words:
+        raise SystemExit("repomap trace needs a command after '--', e.g. repomap trace -- npx tsx scripts/demo.ts")
+
+    # 'tsx script' is Node with tsx's loader
+    program = Path(words[0]).name
+    if program == "tsx":
+        node_flags, rest = ["--import", "tsx"], words[1:]
+    elif re.fullmatch(r"node(\.exe)?", program):
+        node_flags, rest = [], words[1:]
+    else:
+        raise SystemExit(f"repomap trace: {words[0]!r} isn't 'node' or 'tsx'. In a TypeScript/JavaScript project, "
+                         "trace a Node program: repomap trace -- node script.js, or -- npx tsx script.ts")
+
+    # Node's own flags come first; repomap's file is loaded after them, so it sees what the project's loader compiled
+    while rest and rest[0].startswith("-"):
+        flag = rest.pop(0)
+        node_flags.append(flag)
+        if flag in NODE_FLAGS_WITH_VALUE and rest:
+            node_flags.append(rest.pop(0))
+    if not rest:
+        raise SystemExit("repomap trace: no script to run after the Node flags.")
+
+    folder = Path(".repomap") / "trace"
+    folder.mkdir(parents=True, exist_ok=True)
+    register = folder / "register.mjs"
+    register.write_text("// Written by 'repomap trace'. Records the program this Node process runs.\n"
+                        f"import {{ recordProgram }} from {json.dumps(BUNDLE.as_uri())};\n"
+                        "recordProgram();\n")
+
+    env = {**recorder_env(memory, out), "REPOMAP_RESULT": str(Path(result_path).resolve())}
+    command = [memory.get("python") or guess_interpreter(), *node_flags, "--import", str(register.resolve()), *rest]
+    return command, env
+
+
 # the runners register last: each one reads this module's shared parts
 from . import jest, mocha, node_test, vitest  # noqa: E402
 
