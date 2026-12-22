@@ -16,6 +16,10 @@ from . import javascript, node_test
 
 NAME = "mocha"
 
+# how the one-test file 'repomap call' writes gets its test function
+CALL_IMPORT = ""
+CALL_FUNCTION = "it"
+
 
 def is_used(folder=Path(".")):
     """Whether a folder is a JavaScript/TypeScript project tested with Mocha: a package.json that lists mocha."""
