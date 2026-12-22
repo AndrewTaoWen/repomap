@@ -45,14 +45,14 @@ console.log(JSON.stringify(recorder.output().calls["t::double"].rows[0][3]));
 def test_the_pip_package_includes_the_bundle():
     """setuptools only ships files named in package-data; the bundle has to be one of them."""
     package_data = tomllib.loads((CLI / "pyproject.toml").read_text())["tool"]["setuptools"]["package-data"]["repomap"]
-    for name in ("repomap-js.mjs", "vitest-setup.mjs", "vitest-global.mjs"):
+    for name in ("repomap-js.mjs", "repomap-reader.mjs", "vitest-setup.mjs", "vitest-global.mjs"):
         assert f"_plugin/js/{name}" in package_data
     assert BUNDLE.exists()
 
 
 @pytest.mark.skipif(shutil.which("git") is None, reason="needs git")
 def test_a_built_wheel_contains_the_bundle_and_not_the_sources(tmp_path):
-    """Only the bundle and the two Vitest setup files (which Vitest needs as files) go into the wheel: the separate
+    """Only the two bundles and the two Vitest setup files (which Vitest needs as files) go into the wheel: the separate
     .mjs sources and node_modules stay out."""
     # build from a copy: building in place writes into cli/build, which the repository tracks
     source = tmp_path / "source"
@@ -63,5 +63,6 @@ def test_a_built_wheel_contains_the_bundle_and_not_the_sources(tmp_path):
         pytest.skip("couldn't build a wheel here: " + built.stderr[-300:])
     names = zipfile.ZipFile(next(tmp_path.glob("*.whl"))).namelist()
     js = sorted(name for name in names if "/_plugin/js/" in name)
-    assert js == ["repomap/_plugin/js/repomap-js.mjs", "repomap/_plugin/js/vitest-global.mjs",
+    assert js == ["repomap/_plugin/js/repomap-js.mjs", "repomap/_plugin/js/repomap-reader.mjs",
+                  "repomap/_plugin/js/vitest-global.mjs",
                   "repomap/_plugin/js/vitest-setup.mjs"]
