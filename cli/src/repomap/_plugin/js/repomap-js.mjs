@@ -56535,16 +56535,23 @@ function installReactHook(recorder, target = globalThis) {
   const tracker = new RenderTracker(recorder);
   recorder.renders = tracker;
   const existing = target[HOOK];
+  if (existing?.__repomap) {
+    existing.__repomap.tracker = tracker;
+    return tracker;
+  }
+  const state = { tracker };
   if (existing && typeof existing.onCommitFiberRoot === "function") {
     const original = existing.onCommitFiberRoot.bind(existing);
     existing.onCommitFiberRoot = (id, root, ...rest) => {
-      safely(() => tracker.commit(root));
+      safely(() => state.tracker.commit(root));
       return original(id, root, ...rest);
     };
+    existing.__repomap = state;
     return tracker;
   }
   let nextId = 0;
   target[HOOK] = {
+    __repomap: state,
     supportsFiber: true,
     isDisabled: false,
     renderers: /* @__PURE__ */ new Map(),
@@ -56554,7 +56561,7 @@ function installReactHook(recorder, target = globalThis) {
       return nextId;
     },
     onCommitFiberRoot(id, root) {
-      safely(() => tracker.commit(root));
+      safely(() => state.tracker.commit(root));
     },
     onCommitFiberUnmount() {
     },

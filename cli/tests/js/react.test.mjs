@@ -71,3 +71,22 @@ test("an existing DevTools hook keeps working and still sees every commit", () =
   target.__REACT_DEVTOOLS_GLOBAL_HOOK__.onCommitFiberRoot(1, { current: { child: null } });
   assert.equal(seen.length, 1);
 });
+
+test("installing again for the next test file points the same hook at the new recorder", () => {
+  // react-dom reads the hook once per worker, so later test files must reuse it rather than replace it
+  const target = {};
+  const first = new Recorder("ui");
+  const second = new Recorder("ui");
+  installReactHook(first, target);
+  const hook = target.__REACT_DEVTOOLS_GLOBAL_HOOK__;
+  installReactHook(second, target);
+  assert.equal(target.__REACT_DEVTOOLS_GLOBAL_HOOK__, hook);
+
+  function Page() {}
+  second.beginTest("t::second file");
+  second.call("ui/Page.tsx:Page", 1, [], [], () => null);
+  hook.onCommitFiberRoot(1, { current: { child: { ...fiber({}), type: Page, flags: 1, child: null, sibling: null,
+                                                  alternate: null } } });
+  second.endTest("pass");
+  assert.equal(second.output().calls["t::second file"].rows[0][7].kind, "render");
+});
