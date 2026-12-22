@@ -2,13 +2,16 @@
 // each message with one 'repomap flow ... --json' run in the folder that holds .repomap. The panel and the editor
 // lead each other: the cursor's function is shown in the panel, and double-clicking a box opens its code.
 import type { RefreshStatus } from "./refresh";
+import { createHash } from "crypto";
 import * as fs from "fs";
 import * as path from "path";
 import * as vscode from "vscode";
-import { RecordedFunction, RecordedRun, runCall, runCallFrom, runFlow } from "./cli";
+import { callablesIn } from "./calls";
+import { CallablesAnswer, RecordedFunction, RecordedRun, runCall, runCallFrom, runCallables, runFlow } from "./cli";
 import { codeLocation, findDefinition, functionAt, relativePath } from "./follow";
 
 import { FORM_QUESTIONS, FormQuestion, Forms } from "./forms";
+import { SOURCE_GLOB, definitionFromSpans, isJavaScriptFile } from "./languages";
 import { isProjectFile } from "./refresh";
 import { repomapCommand } from "./workspace";
 import { makeNonce, panelHtml } from "./webview";
@@ -28,6 +31,7 @@ export class FlowPanel implements vscode.WebviewViewProvider {
   private view?: vscode.WebviewView;
   private functions = new Map<string, Promise<RecordedFunction[]>>();  // by recording folder
   private runs = new Map<string, Promise<RecordedRun>>();  // by test, for the recording shown
+  private callables = new Map<string, Promise<CallablesAnswer>>();  // by folder, file and a hash of its text
   private shown?: string;  // the recording folder the panel's page shows
   private ready = false;
   private opening?: { type: "openFunction"; file: string; name: string };
@@ -45,12 +49,13 @@ export class FlowPanel implements vscode.WebviewViewProvider {
     };
     const command = () => repomapCommand(folder());
     this.forms = new Forms({
-      files: async () => (await vscode.workspace.findFiles(new vscode.RelativePattern(folder(), "**/*.py"), undefined, 3000))
+      files: async () => (await vscode.workspace.findFiles(new vscode.RelativePattern(folder(), SOURCE_GLOB), "**/node_modules/**", 3000))
         .filter(uri => isProjectFile(folder(), uri.fsPath)).flatMap(uri => relativePath(folder(), uri.fsPath) ?? []),
       read: async file => {  // as the editor has it, when it is open there
         const at = path.join(folder(), file);
         return vscode.workspace.textDocuments.find(open => open.uri.fsPath === at)?.getText() ?? fs.promises.readFile(at, "utf8");
       },
+      callables: async (file, text) => (await this.fileCallables(folder(), file, text)).callables,
       functions: async () => this.recordedFunctions(folder()),
       run: test => this.recordedRun(test),
       call: async spec => runCall(command(), folder(), spec),
@@ -168,6 +173,30 @@ export class FlowPanel implements vscode.WebviewViewProvider {
     return this.runs.get(test);
   }
 
+  /** What 'repomap callables' says about a file's text: the functions that can be called on their own, and every
+   *  function's lines. Asked once per text. For a Python file, a CLI too old to answer is stood in for by the
+   *  extension's own reader. */
+  fileCallables(root: string, file: string, text: string): Promise<CallablesAnswer> {
+    const id = `${root}\0${file}\0${createHash("sha1").update(text).digest("hex")}`;
+    let answer = this.callables.get(id);
+
+    if (!answer) {
+      answer = runCallables(repomapCommand(root), root, file, text)
+        .then(found => ({ ...found, callables: found.callables.map(f => ({ ...f, language: found.language })) }))
+        .catch(error => {
+          this.callables.delete(id);  // asked again next time
+          if (!file.endsWith(".py")) throw error;
+          return { language: "python" as const, file, callables: callablesIn(text), functions: [] };
+        });
+      this.callables.set(id, answer);
+
+      // a text is asked about while it is being edited: keep only the latest answers
+      if (this.callables.size > 200) this.callables.delete(this.callables.keys().next().value!);
+    }
+
+    return answer;
+  }
+
   /** The recorded functions of one recording, read once (a workspace can hold several recordings). */
   recordedFunctions(root: string): Promise<RecordedFunction[]> {
     let functions = this.functions.get(root);
@@ -203,7 +232,12 @@ export class FlowPanel implements vscode.WebviewViewProvider {
     const where = codeLocation(key, test, await this.recordedFunctions(root));
     if (!where) return undefined;
     const document = await vscode.workspace.openTextDocument(path.join(root, where.file));
-    return { ...where, document, definition: findDefinition(document.getText(), where.qualname, where.near) };
+
+    // TypeScript/JavaScript functions are found from the lines the CLI reads for them; Python's from the text here
+    const definition = isJavaScriptFile(where.file)
+      ? definitionFromSpans((await this.fileCallables(root, where.file, document.getText())).functions, where.qualname, where.near)
+      : findDefinition(document.getText(), where.qualname, where.near);
+    return { ...where, document, definition };
   }
 
   /** A box's code for the preview: the function's or test's lines as they are now. */

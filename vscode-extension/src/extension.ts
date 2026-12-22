@@ -2,6 +2,7 @@
 // between functions. The data comes from the repomap CLI, run on demand; nothing stays running.
 import * as vscode from "vscode";
 import { CALL_WITH_VALUES, PICK_TEST, RUN_WITH_VALUES, RecordedLenses, SHOW_FUNCTION, pickTest, runWithValuesHere } from "./editor";
+import { LANGUAGE_IDS } from "./languages";
 import { FlowPanel } from "./panel";
 import { Refresher, isProjectFile, runRefresh } from "./refresh";
 import { findRecording, forgetRecordings, repomapCommand } from "./workspace";
@@ -13,12 +14,12 @@ export function activate(context: vscode.ExtensionContext): void {
     vscode.commands.registerCommand("repomap.showFlow", () => panel.show()),
     vscode.commands.registerCommand("repomap.reload", () => { panel.reload(); lenses.refresh(); }),
   );
-  // lenses over recorded functions and values on hover, in Python files
+  // lenses over recorded functions and values on hover, in Python, TypeScript and JavaScript files
   const lenses = new RecordedLenses(panel, findRecording);
-  const python = { language: "python", scheme: "file" };
+  const sources = LANGUAGE_IDS.map(language => ({ language, scheme: "file" }));
   context.subscriptions.push(
-    vscode.languages.registerCodeLensProvider(python, lenses),
-    vscode.languages.registerHoverProvider(python, lenses),
+    vscode.languages.registerCodeLensProvider(sources, lenses),
+    vscode.languages.registerHoverProvider(sources, lenses),
     vscode.commands.registerCommand(SHOW_FUNCTION, (key: string, test?: string) => panel.showFunction(key, test)),
     vscode.commands.registerCommand(PICK_TEST, (key: string, tests: string[]) => pickTest(panel, key, tests)),
     vscode.commands.registerCommand(CALL_WITH_VALUES, (file: string, name: string) => panel.openFunction(file, name)),
