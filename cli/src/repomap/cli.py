@@ -1532,11 +1532,25 @@ def flow(a):
     else:
         for row in result["rows"]:
             phase = "setup " if result["call_seq"] is not None and row["seq"] < result["call_seq"] else ""
-            print(f"{row['seq'] + 1:4} {phase}{'  ' * row['depth']}{row['function'].split(':', 1)[1]}")
+            print(f"{row['seq'] + 1:4} {phase}{'  ' * row['depth']}{row['function'].split(':', 1)[1]}{step_note(row)}")
         if result["truncated"]:
             more = -(-result["steps"] // 1000) * 1000
             print(f"Cut short: the test made {result['steps']} calls and the recording kept the first "
                   f"{len(result['rows'])}. To keep them all: repomap flow run {shlex.quote(a.test)} --steps {more}")
+
+
+def step_note(row):
+    """What a React row adds after the function name: '  render 2: state 2: null -> {...}', '  skipped: memo, same
+    props', '  effect'. Plain calls add nothing."""
+    kind, info = row.get("kind"), row.get("info") or {}
+    if kind == "render" and info.get("skipped"):
+        return f"  skipped: {info['skipped']}"
+    if kind == "render":
+        why = "; ".join(info.get("why") or [])
+        return f"  render {info.get('render', 1)}" + (f": {why}" if why else "")
+    if kind == "effect":
+        return "  effect"
+    return ""
 
 
 def unrecorded_memory():

@@ -1,6 +1,7 @@
 """'repomap record' on a React project (examples/shopkit-react: Vitest, React Testing Library, jsdom). This first
 check is about plain calls: JSX compiles to function calls, so the recorder already sees each component as a function.
-Renders and steps come in the next PRs of the React stack."""
+On top of that, React's commits turn those calls into render rows (react.mjs): nested the way the page is, with
+state and the reason for each re-render."""
 import json, os, shutil, subprocess, sys
 
 import pytest
@@ -73,3 +74,59 @@ def test_values_read_like_jsx(recorded):
     row = next(row for row in rows if row[3] == "shop-ui/LineItem.tsx:LineItem")
     assert row[4]["item"]["repr"] == "{ sku: 'A1', name: 'Mug', price: 12, qty: 2 }"
     assert row[4]["onRemove"] == {"type": "function", "repr": "ƒ"}
+
+
+def flow(project, test):
+    """The rows 'repomap flow run' gives the VS Code panel for one test."""
+    return json.loads(repomap(project, "flow", "run", test, "--json"))["rows"]
+
+
+def test_child_components_render_under_their_parent(recorded):
+    """React calls LineItem and DiscountForm from its own loop, not from CartPage, yet in the recording they sit
+    under CartPage's render, as they do on the page."""
+    rows = flow(recorded, "tests/CartPage.test.tsx::Cart::shows the items and the total")
+    page = next(row for row in rows if row["function"] == "shop-ui/CartPage.tsx:CartPage")
+    assert page["kind"] == "render" and page["info"]["render"] == 1 and "why" not in page["info"]
+    children = [row["function"].split(":")[1] for row in rows if row["parent_seq"] == page["seq"] and row.get("kind")]
+    assert children == ["LineItem", "LineItem", "DiscountForm", "CartPage.useEffect"]
+
+
+def test_a_re_render_says_why(recorded):
+    """Typing re-renders DiscountForm because its text state changed; applying the code re-renders CartPage because
+    its discount state changed, and DiscountForm again because CartPage hands it a new onApply."""
+    rows = flow(recorded, "tests/CartPage.test.tsx::Cart::applies a discount code")
+    renders = [(row["function"].split(":")[1], row["info"]) for row in rows if row.get("kind") == "render"]
+    form = [info for name, info in renders if name == "DiscountForm"]
+    assert form[1]["why"] == ['state 1: "" -> "S"']
+    assert form[6]["why"] == ['state 1: "SAVE1" -> "SAVE10"'] and form[6]["render"] == 7
+    page = [info for name, info in renders if name == "CartPage"]
+    assert page[1]["why"] == ["state 2: null -> { code: 'SAVE10', percent: 10 }"]
+    assert form[7]["why"] == ["props onApply changed"]
+
+
+def test_memo_rows_skipped_by_react_are_shown(recorded):
+    """After 'Remove Mug', CartPage renders again but the Tea row keeps its props, so memo skips it: that shows as a
+    skipped render rather than nothing at all."""
+    rows = flow(recorded, "tests/CartPage.test.tsx::Cart::removing an item saves the smaller cart")
+    skipped = [row for row in rows if row.get("info", {}).get("skipped")]
+    assert [row["function"] for row in skipped] == ["shop-ui/LineItem.tsx:LineItem"]
+    assert skipped[0]["info"]["skipped"] == "memo, same props"
+
+
+def test_effects_run_under_the_render_they_follow(recorded):
+    """useEffect runs after React commits, from React's own scheduler; it is put under the render it followed, and
+    saveCart, which it calls, under it."""
+    rows = flow(recorded, "tests/CartPage.test.tsx::Cart::removing an item saves the smaller cart")
+    effects = [row for row in rows if row.get("kind") == "effect"]
+    renders = [row for row in rows if row["function"] == "shop-ui/CartPage.tsx:CartPage"]
+    assert [effect["parent_seq"] for effect in effects] == [render["seq"] for render in renders]
+    save = next(row for row in rows if row["parent_seq"] == effects[1]["seq"])
+    assert save["function"] == "shop-ui/storage.ts:saveCart"
+
+
+def test_the_text_flow_view_marks_renders(recorded):
+    """'repomap flow run' in a terminal shows the render count and reason beside each component."""
+    text = repomap(recorded, "flow", "run", "tests/CartPage.test.tsx::Cart::removing an item saves the smaller cart")
+    assert "DiscountForm  render 2: props onApply changed" in text
+    assert "LineItem  skipped: memo, same props" in text
+    assert "CartPage.useEffect  effect" in text
