@@ -80,7 +80,7 @@ export class Forms {
     const shared = (key: string) => keys.some(other => other !== key && short(other) === short(key));
     return run.rows.flatMap((row, index) => {
       const calls = numbers.get(row.function);
-      if (!calls) return [];
+      if (!calls || row.info?.skipped) return [];  // a render React skipped ran nothing: callsOf leaves it out too
       const nth = (next.get(row.function) ?? 0) + 1;
       next.set(row.function, nth);
       const name = short(row.function) + (shared(row.function) ? ` in ${row.function.split(":")[0]}` : ""), { label, description } = calls[nth - 1];
