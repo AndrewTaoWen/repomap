@@ -1,5 +1,5 @@
 {
- "about": "Which named functions each test runs, written by hand from reading the code, so a recording of this example can be checked against it. Components count as functions here: React calls CartPage, DiscountForm and LineItem when it renders them. Left out on purpose: nameless callbacks (the useEffect, useCallback, useMemo and map arrows), which later PRs name. 'an empty cart says so' renders no LineItem and never parses a code.",
+ "about": "Which named functions each test runs, written by hand from reading the code, so a recording of this example can be checked against it. Components count as functions here: React calls CartPage, DiscountForm and LineItem when it renders them. A hook's callback is named after the hook (CartPage.useEffect, useCartTotals.useMemo, CartPage.useCallback). Left out on purpose: other nameless callbacks (the map, reduce and filter arrows and the setItems updater). 'an empty cart says so' renders no LineItem and never parses a code.",
  "tests": {
   "tests/discounts.test.ts::parseCode::reads a code in any case": [
    "shop-ui/discounts.ts:parseCode"
@@ -13,16 +13,19 @@
   ],
   "tests/CartPage.test.tsx::Cart::shows the items and the total": [
    "shop-ui/CartPage.tsx:CartPage",
+   "shop-ui/CartPage.tsx:CartPage.useEffect",
    "shop-ui/DiscountForm.tsx:DiscountForm",
    "shop-ui/LineItem.tsx:LineItem",
    "shop-ui/storage.ts:saveCart",
    "shop-ui/totals.ts:roundCents",
    "shop-ui/totals.ts:totalsFor",
-   "shop-ui/totals.ts:useCartTotals"
+   "shop-ui/totals.ts:useCartTotals",
+   "shop-ui/totals.ts:useCartTotals.useMemo"
   ],
   "tests/CartPage.test.tsx::Cart::applies a discount code": [
    "shop-ui/CartPage.tsx:CartPage",
    "shop-ui/CartPage.tsx:CartPage.applyCode",
+   "shop-ui/CartPage.tsx:CartPage.useEffect",
    "shop-ui/DiscountForm.tsx:DiscountForm",
    "shop-ui/DiscountForm.tsx:DiscountForm.apply",
    "shop-ui/DiscountForm.tsx:DiscountForm.onChange",
@@ -31,11 +34,13 @@
    "shop-ui/storage.ts:saveCart",
    "shop-ui/totals.ts:roundCents",
    "shop-ui/totals.ts:totalsFor",
-   "shop-ui/totals.ts:useCartTotals"
+   "shop-ui/totals.ts:useCartTotals",
+   "shop-ui/totals.ts:useCartTotals.useMemo"
   ],
   "tests/CartPage.test.tsx::Cart::says when a code isn't one": [
    "shop-ui/CartPage.tsx:CartPage",
    "shop-ui/CartPage.tsx:CartPage.applyCode",
+   "shop-ui/CartPage.tsx:CartPage.useEffect",
    "shop-ui/DiscountForm.tsx:DiscountForm",
    "shop-ui/DiscountForm.tsx:DiscountForm.apply",
    "shop-ui/DiscountForm.tsx:DiscountForm.onChange",
@@ -44,25 +49,31 @@
    "shop-ui/storage.ts:saveCart",
    "shop-ui/totals.ts:roundCents",
    "shop-ui/totals.ts:totalsFor",
-   "shop-ui/totals.ts:useCartTotals"
+   "shop-ui/totals.ts:useCartTotals",
+   "shop-ui/totals.ts:useCartTotals.useMemo"
   ],
   "tests/CartPage.test.tsx::Cart::removing an item saves the smaller cart": [
    "shop-ui/CartPage.tsx:CartPage",
+   "shop-ui/CartPage.tsx:CartPage.useCallback",
+   "shop-ui/CartPage.tsx:CartPage.useEffect",
    "shop-ui/DiscountForm.tsx:DiscountForm",
    "shop-ui/LineItem.tsx:LineItem",
    "shop-ui/LineItem.tsx:LineItem.onClick",
    "shop-ui/storage.ts:saveCart",
    "shop-ui/totals.ts:roundCents",
    "shop-ui/totals.ts:totalsFor",
-   "shop-ui/totals.ts:useCartTotals"
+   "shop-ui/totals.ts:useCartTotals",
+   "shop-ui/totals.ts:useCartTotals.useMemo"
   ],
   "tests/CartPage.test.tsx::Cart::an empty cart says so": [
    "shop-ui/CartPage.tsx:CartPage",
+   "shop-ui/CartPage.tsx:CartPage.useEffect",
    "shop-ui/DiscountForm.tsx:DiscountForm",
    "shop-ui/storage.ts:saveCart",
    "shop-ui/totals.ts:roundCents",
    "shop-ui/totals.ts:totalsFor",
-   "shop-ui/totals.ts:useCartTotals"
+   "shop-ui/totals.ts:useCartTotals",
+   "shop-ui/totals.ts:useCartTotals.useMemo"
   ]
  }
 }
