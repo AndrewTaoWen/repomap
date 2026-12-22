@@ -13,6 +13,7 @@
 import ts from "typescript";
 import { readdirSync, statSync } from "node:fs";
 import path from "node:path";
+import { isHookName, WRAPPERS } from "./naming.mjs";
 
 const SOURCE = /\.(ts|tsx|mts|cts|js|jsx|mjs|cjs)$/;
 const NOT_SOURCE_FOLDERS = new Set(["node_modules", "dist", "build", "coverage", "__tests__", ".repomap"]);
@@ -325,6 +326,53 @@ function ownName(node) {
     if (ts.isPropertyAccessExpression(parent.left)) return parent.left.name.text;
   }
   if (ts.isExportAssignment(parent)) return "default";
+
+  // React: a hook's callback is named after the hook, and a component wrapped in memo or forwardRef after its variable
+  if (ts.isCallExpression(parent) && parent.arguments[0] === self) {
+    const callee = calleeName(parent.expression);
+    if (isHookName(callee)) return hookCallbackName(node, parent, callee);
+    if (WRAPPERS.has(callee)) return wrappedComponentName(parent);
+  }
+  return null;
+}
+
+/** 'useEffect' for 'useEffect', 'React.useEffect' and the like. */
+function calleeName(expression) {
+  if (ts.isIdentifier(expression)) return expression.text;
+  if (ts.isPropertyAccessExpression(expression)) return expression.name.text;
+  return null;
+}
+
+/** 'useEffect', or 'useEffect:14' when the function around it calls the same hook with a callback more than once. */
+function hookCallbackName(node, call, hook) {
+  let around = call.parent;
+  while (around && !isFunctionLike(around)) around = around.parent;
+  if (!around) return hook;
+
+  let callbacks = 0;
+  const visit = child => {
+    if (isFunctionLike(child)) return;  // hooks are only called at a component's top level
+    if (ts.isCallExpression(child) && calleeName(child.expression) === hook && child.arguments[0] &&
+        (ts.isArrowFunction(child.arguments[0]) || ts.isFunctionExpression(child.arguments[0]))) {
+      callbacks += 1;
+    }
+    ts.forEachChild(child, visit);
+  };
+  ts.forEachChild(around.body ?? around, visit);
+  if (callbacks < 2) return hook;
+
+  const sourceFile = node.getSourceFile();
+  return `${hook}:${sourceFile.getLineAndCharacterOfPosition(node.getStart(sourceFile)).line + 1}`;
+}
+
+/** The variable a 'memo(...)' or 'forwardRef(...)' call is stored in, looking through 'memo(forwardRef(...))'. */
+function wrappedComponentName(call) {
+  let [holder, self] = outerParent(call);
+  while (holder && ts.isCallExpression(holder) && holder.arguments[0] === self && WRAPPERS.has(calleeName(holder.expression))) {
+    [holder, self] = outerParent(holder);
+  }
+  if (holder && ts.isVariableDeclaration(holder) && ts.isIdentifier(holder.name)) return holder.name.text;
+  if (holder && ts.isExportAssignment(holder)) return "default";
   return null;
 }
 

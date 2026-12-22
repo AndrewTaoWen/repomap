@@ -130,3 +130,18 @@ test("readSources parses JSX only in .tsx and .jsx files", () => {
   assert.equal(read["view.tsx"].error, null);
   assert.deepEqual(read["view.tsx"].functions, [[1, 1, "View"]]);
 });
+
+test("React hook callbacks and memo components get the same names as in the rewriter", () => {
+  // impact maps a changed line to a function by these names, so they must match what a recording calls
+  const read = readSources({ "page.tsx": [
+    "export function Page() {",                         // 1
+    "  useEffect(() => save());",                       // 2
+    "  React.useEffect(() => load());",                 // 3
+    "  const total = useMemo(() => 2, []);",            // 4
+    "  return <p>{total}</p>;",                         // 5
+    "}",                                                // 6
+    "export const Row = memo(forwardRef((props, ref) => <li ref={ref} />));", // 7
+  ].join("\n") });
+  assert.deepEqual(read["page.tsx"].functions.map(([, , name]) => name),
+                   ["Page", "Page.useEffect:2", "Page.useEffect:3", "Page.useMemo", "Row"]);
+});
