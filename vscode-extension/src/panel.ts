@@ -27,6 +27,7 @@ export class FlowPanel implements vscode.WebviewViewProvider {
   static readonly viewId = "repomap.flow";
   private view?: vscode.WebviewView;
   private functions = new Map<string, Promise<RecordedFunction[]>>();  // by recording folder
+  private functionsFailed = new Set<string>();  // recordings whose function list failed, warned about once
   private runs = new Map<string, Promise<RecordedRun>>();  // by test, for the recording shown
   private shown?: string;  // the recording folder the panel's page shows
   private ready = false;
@@ -174,7 +175,14 @@ export class FlowPanel implements vscode.WebviewViewProvider {
 
     if (!functions) {
       functions = runFlow<RecordedFunction[]>(repomapCommand(root), root, "functions");
-      functions.catch(() => this.functions.delete(root));  // a failed read is tried again next time
+      functions.catch(error => {
+        this.functions.delete(root);  // a failed read is tried again next time
+        // without the list there are no lenses, hovers or cursor-follow: say why, once per recording
+        if (!this.functionsFailed.has(root)) {
+          this.functionsFailed.add(root);
+          vscode.window.showWarningMessage(`repomap: couldn't read the recorded functions, so lenses and hovers are off: ${(error as Error).message}`);
+        }
+      });
       this.functions.set(root, functions);
     }
 

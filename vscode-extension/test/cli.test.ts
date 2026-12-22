@@ -1,5 +1,5 @@
 import * as assert from "assert";
-import { Exec, runCall, runCallFrom, runFlow, splitCommand } from "../src/cli";
+import { Exec, OUTPUT_LIMIT, runCall, runCallFrom, runFlow, splitCommand } from "../src/cli";
 
 // a fake execFile that records what was run and answers with the given output
 function fakeExec(answer: { error?: Error & { code?: string }; stdout?: string; stderr?: string }, seen: string[][]): Exec {
@@ -66,5 +66,11 @@ describe("runCallFrom", () => {
     const ok = fakeExec({ stdout: '{"name": "call::x", "steps": 1, "truncated": false, "result": {}}' }, seen);
     await runCallFrom("repomap", "/repo", { test: "tests/t.py::test_a[-1]", key: "a.py:f", nth: 2, set: ["x=-1", "y='a b'"] }, ok);
     assert.deepStrictEqual(seen, [["repomap", "call", "--from=tests/t.py::test_a[-1]", "--function=a.py:f", "--nth=2", "--set=x=-1", "--set=y='a b'", "--json"]]);
+  });
+});
+
+describe("output limit", () => {
+  it("takes a function list the size of SymPy's (67 MB before repomap cut it)", () => {
+    assert.ok(OUTPUT_LIMIT > 67 * 1024 * 1024);
   });
 });

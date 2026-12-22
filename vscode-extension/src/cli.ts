@@ -30,8 +30,11 @@ export interface RecordedFunction {
   path: string;
   start: number;
   end: number;
-  /** tests whose call order includes it, fewest calls first */
+  /** tests whose call order includes it, fewest calls first (the first 50 of them) */
   tests: string[];
+  /** how many tests' call orders include it: more than tests.length when the list was cut
+   *  (missing in output from repomap before 0.1.8) */
+  called_in?: number;
   /** tests that ran any of its lines; more than tests.length when it runs past a test's call-order cap
    *  (missing in recordings made before this was added) */
   ran_by?: number;
@@ -82,11 +85,15 @@ export function runCallFrom(command: string, cwd: string, from: { test: string; 
     ...from.set.map(value => `--set=${value}`), "--json"], exec);
 }
 
+/** The most output a repomap command may print. SymPy's function list (25,000 functions) was 67 MB before repomap cut
+ *  each function's test list, just over the 64 MB this used to be. */
+export const OUTPUT_LIMIT = 512 * 1024 * 1024;
+
 function runRepomap<T>(command: string, cwd: string, rest: string[], exec: Exec): Promise<T> {
   const [program, ...first] = splitCommand(command);
   const args = [...first, ...rest];
   return new Promise((resolve, reject) => {
-    exec(program, args, { cwd, maxBuffer: 64 * 1024 * 1024 }, (error, stdout, stderr) => {
+    exec(program, args, { cwd, maxBuffer: OUTPUT_LIMIT }, (error, stdout, stderr) => {
       if (error) {
         const missing = (error as NodeJS.ErrnoException).code === "ENOENT";
         reject(new Error(missing

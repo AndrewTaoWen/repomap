@@ -12,6 +12,7 @@ On SQLAlchemy's test/orm/test_query.py this takes the lines from 136 MB to 3 MB.
 time and a set at a time (does a set touch lines 40 to 60?), so they never spell out every line of every test.
 A memory saved in the old shape (a "lines" list per test) is converted when it is loaded.
 """
+import bisect
 from collections import defaultdict
 
 
@@ -143,6 +144,33 @@ class LineIndex:
             if any(start <= last and first <= end for first, last in self.spans_of_set(number)
                    for start, end in line_spans):
                 found.update(self.tests_of_set[number])
+        return found
+
+    def tests_running_each(self, path, functions):
+        """{name: tests that ran a line from start to end} for many (name, start, end) of one file, in one pass over
+        the file's sets. Asking tests_running once per function goes over every set again for each function: on
+        SymPy (25,000 functions, 11 million set-function checks) that took three minutes."""
+        found = {name: set() for name, _, _ in functions}
+        by_start = sorted(functions, key=lambda function: function[1])
+        starts = [start for _, start, _ in by_start]
+        # furthest end among the functions up to each one, to stop looking back once none of them reaches a span
+        furthest_end, furthest = [], 0
+        for _, _, end in by_start:
+            furthest = max(furthest, end)
+            furthest_end.append(furthest)
+
+        for number in self.sets_in_file.get(path, ()):
+            hit = set()
+            for first, last in self.spans_of_set(number):
+                # functions that start at or before the span's last line and end at or after its first line
+                index = bisect.bisect_right(starts, last) - 1
+                while index >= 0 and furthest_end[index] >= first:
+                    if by_start[index][2] >= first:
+                        hit.add(index)
+                    index -= 1
+            tests = self.tests_of_set[number]
+            for index in hit:
+                found[by_start[index][0]].update(tests)
         return found
 
     def runs_in_file(self, path):

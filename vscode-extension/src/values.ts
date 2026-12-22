@@ -5,18 +5,22 @@ import type { RecordedFunction, RecordedRun } from "./cli";
 type Row = RecordedRun["rows"][number];
 type Value = { type: string; repr: string | null } | null | undefined;
 
+/** How many tests' call orders include the function: repomap lists only the first of them in 'tests'. */
+export const calledIn = (f: RecordedFunction) => Math.max(f.called_in ?? 0, f.tests.length);
+
 /** The lens over a function: how many recorded tests run it. */
 export function testsLensTitle(f: RecordedFunction): string {
-  const count = Math.max(f.ran_by ?? 0, f.tests.length);
+  const count = Math.max(f.ran_by ?? 0, calledIn(f));
   return `${count} test${count === 1 ? "" : "s"} run this`;
 }
 
 /** The lens's tooltip: which tests the pick list offers, when that is fewer than the tests that run it. */
 export function testsLensTooltip(f: RecordedFunction): string {
-  const count = Math.max(f.ran_by ?? 0, f.tests.length);
-  if (count === f.tests.length) return "Pick a test to follow through this function";
-  return `Pick a test to follow through this function. ${f.tests.length} of the ${count} kept this call in their call order; ` +
-    "the others call it after the calls they keep (see 'repomap flow run TEST --steps N').";
+  const count = Math.max(f.ran_by ?? 0, calledIn(f));
+  const listed = f.tests.length < calledIn(f) ? ` The list offers the ${f.tests.length} with the fewest calls.` : "";
+  if (count === calledIn(f)) return "Pick a test to follow through this function" + (listed ? `.${listed}` : "");
+  return `Pick a test to follow through this function. ${calledIn(f)} of the ${count} kept this call in their call order; ` +
+    `the others call it after the calls they keep (see 'repomap flow run TEST --steps N').${listed}`;
 }
 
 /** The function a recorded row belongs to: nested code (genexprs, lambdas) counts as the function holding it. */
@@ -46,7 +50,7 @@ export function hoverMarkdown(f: RecordedFunction, run: RecordedRun, showCommand
     .map(([arg, v]) => `${arg} = ${showValue(v)}`);
   const result = row.raised ? `raised ${row.raised}` : `returned ${showValue(row.ret)}`;
   const link = `command:${showCommand}?${encodeURIComponent(JSON.stringify([f.key, run.test]))}`;
-  const others = f.tests.length - 1;
+  const others = calledIn(f) - 1;
   return [
     `**${name}**, its first call in ${shortTest(run.test)}`,
     "",
