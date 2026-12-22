@@ -4,3 +4,4 @@ export { GLOBAL, instrument } from "./instrument.mjs";
 export { Recorder, mergeOutputs } from "./recorder.mjs";
 export { repomapPlugin, vitestTestId } from "./vitest.mjs";
 export { createRecordingTransformer, jestGlobalSetup, jestGlobalTeardown, jestTestId, recordingEnvironment } from "./jest.mjs";
+export { loadHook, nodeTestId, nodeTestReporter, recordNodeTests, registerLoadHook } from "./node-test.mjs";
