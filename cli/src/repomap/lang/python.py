@@ -7,6 +7,7 @@ import json, os, sys
 from pathlib import Path
 
 NAME = "python"
+LABEL = "Python"  # how messages name the language
 
 # only the pytest plugin goes on the traced interpreter's path
 PLUGIN = Path(__file__).resolve().parents[1] / "_plugin"
@@ -18,6 +19,11 @@ RAN_EXIT_CODES = (0, 1, 5)
 def source_files(package):
     """Every file of the package's own code, sorted, as paths relative to where repomap runs."""
     return sorted(str(path) for path in Path(package).rglob("*.py"))
+
+
+def is_source(path):
+    """Whether a file is Python source."""
+    return Path(path).suffix == ".py"
 
 
 def parse_error(path):
@@ -66,6 +72,12 @@ def could_not_run(exit_code, output):
 
     reasons = [line for line in output.splitlines() if line.startswith(("E  ", "ERROR", "INTERNALERROR"))]
     return (reasons or output.splitlines())[-8:]
+
+
+def run_command(memory, tests):
+    """The command a person runs to run these tests themselves (at most 40 of them, then '…')."""
+    more = " …" if len(tests) > 40 else ""
+    return f"{memory['python']} -m pytest -q " + " ".join(tests[:40]) + more
 
 
 def guess_package():

@@ -6,10 +6,11 @@ project's own config (if it has one) and adds three things: the rewriting plugin
 when each test starts and ends, and a global setup that merges what each test file recorded into one file. The
 files live inside the project, so 'vitest' and the project's own packages resolve from its node_modules.
 """
-import json, os, shutil, subprocess
+import hashlib, json, os, re, shlex, shutil, subprocess
 from pathlib import Path
 
 NAME = "javascript"
+LABEL = "TypeScript or JavaScript"  # how messages name the language
 
 # the bundle and the Vitest setup files shipped inside the pip package
 JS = Path(__file__).resolve().parents[1] / "_plugin" / "js"
@@ -27,6 +28,10 @@ VITEST_CONFIGS = ("vitest.config.ts", "vitest.config.mts", "vitest.config.js", "
 
 # Vitest exit codes that mean the tests ran: 0 all passed, 1 some failed
 RAN_EXIT_CODES = (0, 1)
+
+# what the reader found in each source text, by (file extension, hash of the text): reading costs a Node process, and
+# impact and refresh ask about the same recorded file many times
+READ_CACHE = {}
 
 
 def is_project(folder=Path(".")):
@@ -55,8 +60,38 @@ def source_files(package):
 
 
 def parse_error(path):
-    """Checking that a TypeScript file parses comes with the source reader; until then every file passes."""
-    return None
+    """Why the file at 'path' isn't valid TypeScript/JavaScript, as (line number, message), or None when it parses."""
+    error = read_sources({str(path): Path(path).read_text(errors="replace")})[str(path)]["error"]
+    return tuple(error) if error else None
+
+
+def functions(source, filename):
+    """[(start, end, name)] for every function in a source text, outer ones first, named the way the graph keys
+    them ('Cart.add', 'receipt.<anonymous:15>'). The file name only says how to parse it (.ts, .tsx, .js...)."""
+    found = read_sources({filename: source})[filename]["functions"]
+    return sorted((tuple(span) for span in found), key=lambda span: (span[0], -span[1]))
+
+
+def read_sources(texts):
+    """{file name: {'functions': [[start, end, name]], 'error': [line, message] or None}} for {file name: text}, read
+    by the bundled TypeScript reader in one Node process. Texts read before come from READ_CACHE."""
+    def cache_key(name, text):
+        return Path(name).suffix, hashlib.sha1(text.encode(), usedforsecurity=False).hexdigest()
+
+    # read only the texts not seen before, all in one go
+    missing = {name: text for name, text in texts.items() if cache_key(name, text) not in READ_CACHE}
+    if missing:
+        script = ("let input = ''; for await (const chunk of process.stdin) input += chunk;"
+                  f"const {{ readSources }} = await import({json.dumps(READER.as_uri())});"
+                  "process.stdout.write(JSON.stringify(readSources(JSON.parse(input))));")
+        command = [shutil.which("node") or "node", "--input-type=module", "-e", script]
+        found = subprocess.run(command, input=json.dumps(missing), capture_output=True, text=True)
+        if found.returncode != 0:
+            raise SystemExit(f"Reading the TypeScript source failed:\n{found.stderr[-2000:]}")
+        for name, result in json.loads(found.stdout).items():
+            READ_CACHE[cache_key(name, missing[name])] = result
+
+    return {name: READ_CACHE[cache_key(name, text)] for name, text in texts.items()}
 
 
 def own_config(project):
@@ -99,7 +134,7 @@ export default mergeConfig(resolved, {{
 
 def traced_test_command(memory, test_args, out, plugin=None, extra_env=None):
     """The Vitest command and environment that run 'test_args' under the recorder, which writes what it saw to
-    'out'. 'test_args' are test files or folders; Vitest runs whole files."""
+    'out'. 'test_args' are test files or folders, or single tests ('file::describe::name')."""
     if plugin:
         raise SystemExit(f"'{plugin}' isn't available for JavaScript projects yet.")
     options = memory.get("trace_opts", {})
@@ -116,9 +151,12 @@ def traced_test_command(memory, test_args, out, plugin=None, extra_env=None):
            **(extra_env or {})}
 
     # test ids ('file::describe::name') run as their whole file
+    # Vitest takes files; when every argument names one test ('file::describe::name', as refresh passes them), a
+    # name pattern keeps the other tests in those files from running
     files = sorted({arg.split("::", 1)[0] for arg in test_args})
+    only = ["-t", name_pattern(test_args)] if test_args and all("::" in arg for arg in test_args) else []
     command = [memory.get("python") or "node", str(vitest_entry(project)), "run", "--config", str(config),
-               "--reporter=dot", *memory.get("runner_args", []), *files]
+               "--reporter=dot", *memory.get("runner_args", []), *only, *files]
     return command, env
 
 
@@ -139,6 +177,20 @@ def could_not_run(exit_code, output):
 
     reasons = [line for line in output.splitlines() if "Error" in line or line.strip().startswith("FAIL")]
     return (reasons or output.splitlines())[-8:]
+
+
+def run_command(memory, tests):
+    """The command a person runs to run these tests themselves: Vitest takes the test files, and a pattern that
+    matches the tests' full names (their describe blocks and name, joined by ' > ', as Vitest names them)."""
+    files = sorted({test.split("::", 1)[0] for test in tests})
+    return "npx vitest run " + " ".join(shlex.quote(file) for file in files) + " -t " + shlex.quote(name_pattern(tests))
+
+
+def name_pattern(tests):
+    """A regular expression for Vitest's '-t' that matches exactly these tests ('file::describe::name' ids) by their
+    full names, the describe blocks and name joined by ' > '."""
+    names = sorted({" > ".join(test.split("::")[1:]) for test in tests})
+    return "^(" + "|".join(re.sub(r"[.*+?^${}()|[\]\\/]", r"\\\g<0>", name) for name in names) + ")$"
 
 
 def guess_package():

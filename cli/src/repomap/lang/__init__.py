@@ -34,6 +34,11 @@ def for_name(name):
     return ADAPTERS[name]
 
 
+def for_file(path):
+    """The adapter that reads a source file, from its extension: JavaScript for .ts, .js and the like, else Python."""
+    return javascript if str(path).endswith(javascript.SOURCE_SUFFIXES) else python
+
+
 def for_recording(memory):
     """The adapter for a recording: the language it was made in, or Python for one that doesn't say."""
     language = memory.get("language", DEFAULT)

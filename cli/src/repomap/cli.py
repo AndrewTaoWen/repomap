@@ -10,7 +10,7 @@
         (--parts-dir, default .repomap/parts); the same command again resumes after a crash. --jobs J runs J parts
         side by side.
   repomap impact   [TARGET ...] [--diff [REV]] [--graph [--level L] [--cutoff C]] [--json]
-        TARGET is a function name (or part of one) or path.py:LINE. With --diff (or no target),
+        TARGET is a function name (or part of one) or FILE:LINE (pkg/mod.py:42). With --diff (or no target),
         uses your uncommitted changes against the recorded commit. Reads only the memory file.
         Prints the changed functions, their callers grouped by module, the tests that run them,
         a pytest command for those tests, and anything the memory can't vouch for.
@@ -73,8 +73,11 @@ def file_hash(p):
         return None
 
 
-def functions(src):
-    """[(start, end, qualname)] for every function in a source file, sorted so the innermost wins last."""
+def functions(src, path=""):
+    """[(start, end, qualname)] for every function in a source file, sorted so the innermost wins last. 'path' says
+    which language the file is in: a .ts or .js file is read by the TypeScript reader, anything else as Python."""
+    if lang.for_file(path) is lang.javascript:
+        return lang.javascript.functions(src, path)
     out = []
     def walk(node, prefix):
         for n in ast.iter_child_nodes(node):
@@ -91,6 +94,13 @@ def functions(src):
     return sorted(out, key=lambda x: (x[0], -x[1]))
 
 
+# a target like 'pkg/mod.py:42' or 'shopkit/cart.ts:12': a file and a line in it
+FILE_AND_LINE = re.compile(r"(.+\.(?:py|[cm]?[jt]sx?)):(\d+)$")
+
+# changed files in the test folders that are tests to run again (not data files or snapshots)
+TEST_FILE_SUFFIXES = (".py", *lang.javascript.SOURCE_SUFFIXES)
+
+
 def func_at(fs, line):
     best = None
     for s, e, q in fs:
@@ -100,7 +110,12 @@ def func_at(fs, line):
 
 
 def module(key):
-    return re.sub(r"(/__init__)?\.py$", "", key.split(":", 1)[0]).replace("/", ".")
+    """The module a key is in, the way people write it: 'pkg.mod' for 'pkg/mod.py', 'shopkit/cart' for
+    'shopkit/cart.ts' (JS modules are named by their path)."""
+    file = key.split(":", 1)[0]
+    if lang.for_file(file) is lang.javascript:
+        return re.sub(r"\.[a-z]+$", "", file)
+    return re.sub(r"(/__init__)?\.py$", "", file).replace("/", ".")
 
 
 def package_prefix(package):
@@ -306,7 +321,7 @@ def check_source(m):
             if error:
                 line, message = error
                 where = f":{line}" if line else ""
-                sys.exit(f"Not refreshed: {path}{where} is not valid {adapter.NAME.capitalize()} ({message}). "
+                sys.exit(f"Not refreshed: {path}{where} is not valid {adapter.LABEL} ({message}). "
                          f"The recording is unchanged.")
 
 
@@ -736,11 +751,11 @@ def changed_targets(m, rev):
             if cur.startswith(tuple(p.split("::", 1)[0] for p in test_paths(m))):
                 test_files.add(cur)
                 continue
-            if not cur.endswith(".py") or not cur.startswith(m["package"]):
+            if not lang.for_recording(m).is_source(Path(cur)) or not cur.startswith(m["package"]):
                 continue
             mm = re.match(r"@@ -(\d+)(?:,(\d+))?", l)
             start, n = int(mm[1]), int(mm[2] or 1)
-            fs = fs_cache.setdefault(cur, functions(old_source(m, cur)))
+            fs = fs_cache.setdefault(cur, functions(old_source(m, cur), cur))
             rel = cur[len(m["prefix"]):]
             hit = False
             for ln in (range(start, start + n) if n else range(start, start + 2)):
@@ -761,7 +776,7 @@ def in_source(m, name):
         text = Path(path).read_text(errors="replace")
         if name.split(".")[-1] in text:
             rel = path[len(m["prefix"]):]
-            found += [f"{rel}:{q}" for _, _, q in functions(text) if q == name or q.endswith("." + name)]
+            found += [f"{rel}:{q}" for _, _, q in functions(text, path) if q == name or q.endswith("." + name)]
     return found
 
 
@@ -769,10 +784,10 @@ def resolve(m, targets, unmatched=None):
     """Function names, partial names or path.py:LINE -> memory keys. Names that match nothing go to unmatched."""
     keys = set()
     for t in targets:
-        mm = re.match(r"(.+\.py):(\d+)$", t)
+        mm = FILE_AND_LINE.match(t)
         if mm:
             path = mm[1] if mm[1].startswith(m["prefix"]) else m["prefix"] + mm[1]
-            q = func_at(functions(old_source(m, path)), int(mm[2]))
+            q = func_at(functions(old_source(m, path), path), int(mm[2]))
             keys.add(f"{path[len(m['prefix']):]}:{q or '<module level>'}")
             continue
         found = [k for k in m["functions"] if k.endswith(":" + t) or k.endswith("." + t)] or \
@@ -799,7 +814,7 @@ def tests_for(m, keys, by_file):
     for k in keys:
         rel, q = k.split(":", 1)
         path = m["prefix"] + rel
-        fs = cache.setdefault(rel, functions(old_source(m, path)))
+        fs = cache.setdefault(rel, functions(old_source(m, path), path))
         if q in ("<module level>", "<new file>"):
             out[k] = by_file.tests_in_file(rel)  # anything that runs code in the file
             continue
@@ -876,7 +891,7 @@ def compute_graph_impact(memory, targets=(), diff=None, level="function", cutoff
         dots = [key for (key,) in db.execute("SELECT key FROM dots WHERE kind = 'function'")]
         keys = set()
         for target in targets:
-            if re.match(r"(.+\.py):(\d+)$", target):
+            if FILE_AND_LINE.match(target):
                 keys |= resolve(memory, [target], unmatched)
                 continue
             found = [key for key in dots if key.endswith(":" + target) or key.endswith("." + target)] or \
@@ -953,8 +968,7 @@ def show_graph_impact(memory, res):
               "run 'repomap graph update'.")
     selected = [test["test"] for test in sure] or [test["test"] for test in res["tests"]]
     if selected:
-        more = " …" if len(selected) > 40 else ""
-        print(f"\nRun them:\n  {memory['python']} -m pytest -q " + " ".join(selected[:40]) + more)
+        print(f"\nRun them:\n  {lang.for_recording(memory).run_command(memory, selected)}")
 
 
 def impact(a):
@@ -1014,7 +1028,7 @@ def impact(a):
         print(f"\n{len(stale)} library files changed since recording; run `repomap refresh` to update.")
     if tests:
         sel = sorted({t.split('[')[0] for t in tests}) if len(tests) < 40 else sorted(by_tf)
-        print(f"\nRun them:\n  {m['python']} -m pytest -q " + " ".join(sel[:40]) + (" …" if len(sel) > 40 else ""))
+        print(f"\nRun them:\n  {lang.for_recording(m).run_command(m, sel)}")
 
 
 # ---------- refresh ----------
@@ -1054,7 +1068,7 @@ def refresh(a):
     gone = {t for t in test_files if not Path(t).exists()}
     # a changed test file is run whole: the recorded names in it may be gone
     rerun = {t for t in rerun if t.split("::", 1)[0] not in test_files}
-    run_files = {t for t in test_files - gone if t.endswith(".py")}
+    run_files = {t for t in test_files - gone if t.endswith(TEST_FILE_SUFFIXES)}
     targets = sorted({t.split("::", 1)[0] for t in rerun} | run_files) if a.by_file else sorted(rerun | run_files)
     if not targets and not gone:
         res = dict(retraced=0, tests=len(m["tests_map"]), changed_files=[], seconds=round(time.time() - t0, 1))
@@ -1351,7 +1365,7 @@ def ui_data(m):
         at_line = defaultdict(list)
         fidx[f"{rel}:<module level>"] = len(fns)
         fns.append([f"{rel}:<module level>", 0, 0, set()])
-        for s_, e, q in functions(src):
+        for s_, e, q in functions(src, path):
             fidx[f"{rel}:{q}"] = len(fns)
             for n in range(s_, e + 1):
                 at_line[n].append(len(fns))
