@@ -32,6 +32,14 @@ describe("testsLensTitle", () => {
     assert.match(testsLensTooltip(late), /2 of the 1642 kept this call in their call order/);
     assert.strictEqual(testsLensTooltip(CREATE_TASK), "Pick a test to follow through this function");
   });
+
+  it("counts every test that called it when repomap listed only the first of them", () => {
+    const busy = { ...CREATE_TASK, called_in: 11355, ran_by: 12405 };
+    assert.strictEqual(testsLensTitle(busy), "12405 tests run this");
+    assert.match(testsLensTooltip(busy), /11355 of the 12405 kept this call/);
+    assert.match(testsLensTooltip(busy), /The list offers the 2 with the fewest calls\./);
+    assert.match(hoverMarkdown(busy, RUN, "repomap.showFunction")!, /11354 other tests run this/);
+  });
 });
 
 describe("firstCall and values", () => {

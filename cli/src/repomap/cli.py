@@ -1441,9 +1441,16 @@ def ui_replay(test=None):
                 call_seq=run[2] if run else None, teardown_seq=run[3] if run else None)
 
 
+# tests listed per function in 'flow functions': the editor offers them in a pick list and follows the first. On SymPy
+# a core function is in 11,000 tests' call orders, and listing them all made the output 67 MB, over the extension's
+# buffer; called_in still counts them all.
+TESTS_LISTED_PER_FUNCTION = 50
+
+
 def flow_functions():
     """Every function in the code graph that some recorded test calls, for editors: where it is in the repo
-    (path, first and last line), the tests whose call order includes it, fewest calls first, and ran_by, how many
+    (path, first and last line), the tests whose call order includes it, fewest calls first (the first
+    TESTS_LISTED_PER_FUNCTION of them), called_in, how many tests' call orders include it, and ran_by, how many
     tests ran any of its lines. ran_by is the count to show: call order keeps only each test's first calls (500 by
     default), so a function that runs late in long tests is in fewer call orders than tests that run it. Nested
     functions ('outer.<locals>.inner') are listed too; lambdas and comprehensions are not."""
@@ -1465,19 +1472,24 @@ def flow_functions():
             continue
         tests = sorted(callers.get(key, ()), key=lambda t: (steps[t], t))
         if tests:
-            listed.append(dict(key=key, path=prefix + file, start=start, end=end, tests=tests))
+            listed.append(dict(key=key, path=prefix + file, start=start, end=end,
+                               tests=tests[:TESTS_LISTED_PER_FUNCTION], called_in=len(tests)))
     ran_by = tests_running_lines(m, listed)
     for entry in listed:
-        entry["ran_by"] = max(len(ran_by[entry["key"]]), len(entry["tests"]))
+        entry["ran_by"] = max(len(ran_by[entry["key"]]), entry["called_in"])
     return listed
 
 
 def tests_running_lines(m, entries):
     """{key: tests that ran any line from start to end} for the given functions, one pass over each file's lines."""
     by_file = lines_index(m)
-    found = defaultdict(set)
+    functions_in_file = defaultdict(list)
     for entry in entries:
-        found[entry["key"]] |= by_file.tests_running(entry["path"][len(m["prefix"]):], [(entry["start"], entry["end"])])
+        functions_in_file[entry["path"][len(m["prefix"]):]].append((entry["key"], entry["start"], entry["end"]))
+    found = defaultdict(set)
+    for path, functions in functions_in_file.items():
+        for key, tests in by_file.tests_running_each(path, functions).items():
+            found[key] |= tests
     return found
 
 
