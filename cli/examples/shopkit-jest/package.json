@@ -1,0 +1,14 @@
+{
+  "name": "shopkit-jest",
+  "private": true,
+  "description": "The shopkit example in TypeScript, tested with Jest and ts-jest: the fixture repomap's Jest support is checked against.",
+  "scripts": {
+    "test": "jest"
+  },
+  "devDependencies": {
+    "@jest/globals": "30.5.2",
+    "jest": "30.5.2",
+    "ts-jest": "29.4.15",
+    "typescript": "5.9.3"
+  }
+}
