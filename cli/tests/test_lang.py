@@ -260,3 +260,20 @@ def test_mocha_failing_tests_are_not_a_broken_run():
     """Mocha exits with the number of failures; a run that printed its summary ran, whatever the exit code."""
     assert lang.mocha.could_not_run(2, "  16 passing (20ms)\n  2 failing\n") is None
     assert lang.mocha.could_not_run(1, "Error: Cannot find module 'tsx'") == ["Error: Cannot find module 'tsx'"]
+
+
+def test_trace_puts_repomaps_import_after_nodes_own_flags(tmp_path, monkeypatch):
+    """'repomap trace -- node --import tsx --env-file .env app.ts a' keeps Node's flags first, so the project's
+    loader is registered before repomap's, which then sees compiled code; 'npx tsx app.ts' becomes Node with tsx."""
+    from repomap.lang import javascript
+    monkeypatch.chdir(tmp_path)
+    memory = {"package": "src", "python": "node"}
+
+    command, env = javascript.trace_command(["node", "--import", "tsx", "--env-file", ".env", "app.ts", "a"], memory,
+                                            tmp_path / "out.json", tmp_path / "result.json")
+    register = str((tmp_path / ".repomap" / "trace" / "register.mjs").resolve())
+    assert command == ["node", "--import", "tsx", "--env-file", ".env", "--import", register, "app.ts", "a"]
+    assert env["REPOMAP_RESULT"] == str(tmp_path / "result.json")
+
+    command, _ = javascript.trace_command(["npx", "tsx", "app.ts"], memory, tmp_path / "o", tmp_path / "r")
+    assert command == ["node", "--import", "tsx", "--import", register, "app.ts"]
