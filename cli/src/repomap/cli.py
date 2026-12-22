@@ -734,6 +734,24 @@ def old_source(m, path):
     return Path(path).read_text() if Path(path).exists() else ""
 
 
+def is_changed_test_file(m, path):
+    """Whether a changed file (repo-relative path) is one of the recorded tests' files rather than package code.
+    A file under a recorded test path counts, unless that test path holds the package itself: SymPy keeps its tests
+    in sympy/*/tests/ and has no tests/ folder, so the recording's test path is 'sympy', and every package file would
+    otherwise count as a test file (an edit then picked only the edited file's own tests, and refresh none). Inside
+    the package, only test code counts: a tests/, test/ or testing/ folder, test_*.py, *_test.py, conftest.py, or a
+    JavaScript *.test.* / *.spec.* file."""
+    from .graph import is_test_code
+    test_roots = tuple(p.split("::", 1)[0] for p in test_paths(m))
+    if not path.startswith(test_roots):
+        return False
+    package = m["package"].rstrip("/")
+    if not (path == package or path.startswith(package + "/")):
+        return True
+    name = path.rsplit("/", 1)[-1]
+    return is_test_code(path) or ".test." in name or ".spec." in name
+
+
 def changed_targets(m, rev):
     """{key "rel/file.py:Qual"} touched by the diff between the memory's snapshot (or REV) and the working tree,
     plus changed test files. Uses the recorded version of each file to find the functions."""
@@ -748,7 +766,7 @@ def changed_targets(m, rev):
         elif l.startswith("+++ ") and cur is None:
             cur = l[6:]
         elif l.startswith("@@") and cur:
-            if cur.startswith(tuple(p.split("::", 1)[0] for p in test_paths(m))):
+            if is_changed_test_file(m, cur):
                 test_files.add(cur)
                 continue
             if not lang.for_recording(m).is_source(Path(cur)) or not cur.startswith(m["package"]):
