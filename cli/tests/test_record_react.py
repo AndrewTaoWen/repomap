@@ -201,3 +201,35 @@ def test_call_from_counts_only_renders_that_ran(recorded):
     refused = subprocess.run([sys.executable, "-m", "repomap", *args, "--nth", "3"], cwd=recorded, capture_output=True,
                              text=True, env={"PYTHONPATH": str(CLI / "src"), "PATH": os.environ["PATH"]})
     assert refused.returncode != 0 and "has 2 recorded calls" in refused.stderr
+
+
+def test_a_component_renders_with_the_props_given(recorded):
+    """'repomap call FILE:<LineItem ... />' renders the component in the project's own runner: it answers with the
+    HTML, and the run in the Flow list has the render rows."""
+    jsx = "<LineItem item={{ sku: 'C3', name: 'Cocoa', price: 4.5, qty: 3 }} onRemove={() => {}} />"
+    result = json.loads(repomap(recorded, "call", f"src/shop-ui/LineItem.tsx:{jsx}", "--json"))
+    assert result["result"]["returned"] == {
+        "type": "HTML", "repr": "<li><span>Cocoa</span> × 3 <span>$13.50</span><button>Remove Cocoa</button></li>"}
+    rows = json.loads(repomap(recorded, "flow", "run", result["name"], "--json"))["rows"]
+    assert rows[0]["function"] == "shop-ui/LineItem.tsx:LineItem" and rows[0]["kind"] == "render"
+
+
+def test_a_render_takes_names_from_the_package(recorded):
+    """The JSX may use what the package exports (here parseCode from the index) and plain JavaScript globals."""
+    jsx = "<CartPage initialItems={[{ sku: 'A', name: parseCode('save10').code, price: Math.max(1, 2), qty: 1 }]} store={{ save() {} }} />"
+    result = json.loads(repomap(recorded, "call", f"src/shop-ui/CartPage.tsx:{jsx}", "--json"))
+    assert "<span>SAVE10</span>" in result["result"]["returned"]["repr"] and "Total $2.00" in result["result"]["returned"]["repr"]
+
+
+def test_components_are_offered_as_jsx_with_their_props(recorded):
+    """'repomap callables', which the editor asks, offers a component as JSX with its destructured props as the
+    things to fill in, also when it is wrapped in memo."""
+    for file, template, props in [
+            ("LineItem.tsx", "<LineItem item={item} onRemove={onRemove} />", ["item", "onRemove"]),
+            ("DiscountForm.tsx", "<DiscountForm onApply={onApply} />", ["onApply"])]:
+        answer = json.loads(repomap(recorded, "callables", f"src/shop-ui/{file}", "--json"))
+        component = answer["callables"][0]
+        assert component["component"] and component["template"] == template
+        assert [arg["name"] for arg in component["args"]] == props
+    totals = json.loads(repomap(recorded, "callables", "src/shop-ui/totals.ts", "--json"))["callables"]
+    assert not any(callable.get("component") for callable in totals)  # hooks and helpers stay calls

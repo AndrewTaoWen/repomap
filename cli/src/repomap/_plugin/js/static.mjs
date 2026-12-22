@@ -197,7 +197,11 @@ function callablesIn(sourceFile) {
       add(statement, statement.name.text, { receiver: "" });
     } else if (ts.isVariableStatement(statement)) {
       for (const declaration of statement.declarationList.declarations) {
-        const value = declaration.initializer && unwrap(declaration.initializer);
+        let value = declaration.initializer && unwrap(declaration.initializer);
+        // 'const Row = memo((props) => ...)': the component inside
+        while (value && ts.isCallExpression(value) && WRAPPERS.has(calleeName(value.expression)) && value.arguments[0]) {
+          value = unwrap(value.arguments[0]);
+        }
         if (ts.isIdentifier(declaration.name) && value && (ts.isArrowFunction(value) || ts.isFunctionExpression(value))) {
           add(value, declaration.name.text, { receiver: "" });
         }
@@ -221,13 +225,57 @@ function callablesIn(sourceFile) {
     }
   }
 
+  // React components in .tsx and .jsx files are rendered with props rather than called: '<Row item={item} />'
+  if (/\.[tj]sx$/.test(sourceFile.fileName)) {
+    for (const callable of found) asComponent(callable, sourceFile);
+  }
+
   for (const callable of found) {
+    if (callable.component) continue;
     const args = callable.params.join(", ");
     if (callable.name === "constructor") callable.template = `new ${callable.className}(${args})`;
     else if (callable.receiver === "this") callable.template = `${callable.construct}.${callable.name}(${args})`;
     else callable.template = `${callable.className ? callable.className + "." : ""}${callable.name}(${args})`;
     delete callable.construct;
   }
+  return found;
+}
+
+/** Make a callable a component when it looks like one: a capitalised top-level function whose one parameter is its
+ *  props, destructured ('{ item, onRemove }') or not ('props'). Its args become the props by name, and its template
+ *  the JSX that renders it. */
+function asComponent(callable, sourceFile) {
+  if (callable.className || !/^[A-Z]/.test(callable.name) || callable.args.length > 1) return;
+  const node = findFunctionAt(sourceFile, callable.line);
+  const param = node?.parameters?.[0];
+  if (param && !ts.isObjectBindingPattern(param.name) && !ts.isIdentifier(param.name)) return;
+
+  const props = param && ts.isObjectBindingPattern(param.name)
+    ? param.name.elements.filter(element => !element.dotDotDotToken).map(element => {
+        const name = element.propertyName ? propertyName(element.propertyName) : element.name.getText(sourceFile);
+        const prop = { name, kind: "prop" };
+        if (element.initializer) prop.default = element.initializer.getText(sourceFile);
+        return prop;
+      })
+    : [];
+  callable.component = true;
+  callable.args = props;
+  callable.params = props.map(prop => prop.name);
+  callable.template = `<${callable.name}${props.map(prop => ` ${prop.name}={${prop.name}}`).join("")} />`;
+}
+
+/** The function that starts on a 0-based line: a declaration, or the function stored in a variable. */
+function findFunctionAt(sourceFile, line) {
+  let found = null;
+  const visit = node => {
+    if (found) return;
+    if (isFunctionLike(node) && sourceFile.getLineAndCharacterOfPosition(node.getStart(sourceFile)).line === line) {
+      found = node;
+      return;
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(sourceFile);
   return found;
 }
 

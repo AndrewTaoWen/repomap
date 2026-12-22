@@ -209,6 +209,61 @@ const EXPRESSION = {expression};
 """
 
 
+# 'repomap call "src/ui/Row.tsx:<Row item={...} />"' renders a component with the props given (the React section of
+# docs/typescript-design.md: "run with values" becomes "render with props"). JSX can't be built at run time, so the
+# expression is written into a .tsx test file for the runner to compile, with each name it uses taken from the module
+# (or the package index), else from the global scope. The result is the HTML it rendered; the recording has the renders.
+RENDER_TEST = """// @ts-nocheck
+// Written by 'repomap call'. Renders {shown} in the project's own test runner, which records it like a test.
+{test_import}import {{ writeFileSync }} from "node:fs";
+import {{ render }} from "@testing-library/react";
+import * as calledModule from {module};
+{package_import}
+const RESULT = {result_path};
+const scope = {{ ...packageIndex, ...calledModule }};
+const pick = name => Object.prototype.hasOwnProperty.call(scope, name) ? scope[name] : globalThis[name];
+
+{test_function}({test_name}, async () => {{
+  // the names the JSX uses
+{bindings}
+  let result;
+  try {{
+    const rendered = render(
+      {expression}
+    );
+    const html = rendered.container.innerHTML;
+    result = {{ returned: {{ type: "HTML", repr: html.length > 300 ? html.slice(0, 299) + "…" : html }} }};
+    rendered.unmount();
+  }} catch (error) {{
+    result = {{ raised: `${{error?.name ?? "Error"}}: ${{error?.message ?? error}}`.slice(0, 300) }};
+  }}
+  writeFileSync(RESULT, JSON.stringify(result));
+}});
+"""
+
+# words that can't be bound to a value, so the render file leaves them alone
+JS_RESERVED = set("""break case catch class const continue debugger default delete do else export extends false finally
+for function if import in instanceof new null return super switch this throw true try typeof var void while with yield
+let static await async enum implements interface package private protected public undefined NaN Infinity of as""".split())
+
+
+def is_jsx(expression):
+    """True for '<Row item={item} />': the expression is an element to render, not a call."""
+    return expression.lstrip().startswith("<")
+
+
+def names_in(expression):
+    """The words in a JSX expression that could be names of values: everything that looks like an identifier, minus
+    reserved words and properties ('item.name' gives 'item', not 'name'). Extra words are harmless: each is only looked
+    up, and one the module doesn't have is taken from the global scope or is undefined."""
+    found = []
+    for match in re.finditer(r"(?<![\w$.])[A-Za-z_$][\w$]*", expression):
+        word = match.group()
+        if word not in JS_RESERVED and word not in found:
+            found.append(word)
+    return found
+
+
 def find_module(spec, package):
     """The source file 'repomap call' means by 'spec': a path from the project folder or from the package folder,
     with or without its extension ('src/shopkit/money.ts', 'src/shopkit/money', 'money'). Stops if there is none."""
@@ -241,9 +296,15 @@ def call_test_file(memory, module_file, expression, result_path):
     for old in CALL_FOLDER.glob("repomap-call.test.*"):
         old.unlink()
 
-    # a TypeScript module gets a TypeScript test file; a JavaScript one, the kind of file its runner loads as a module
+    # a TypeScript module gets a TypeScript test file; a JavaScript one, the kind of file its runner loads as a module;
+    # rendering JSX needs a file the runner compiles JSX in
     is_typescript = module_file.suffix in (".ts", ".tsx", ".mts", ".cts")
     suffix = ".ts" if is_typescript else (".js" if runner.NAME == "jest" else ".mjs")
+    if is_jsx(expression):
+        if not Path("node_modules/@testing-library/react").is_dir():
+            raise SystemExit("repomap call: rendering a component needs @testing-library/react in the project "
+                             "(npm install -D @testing-library/react)")
+        suffix = ".tsx" if is_typescript else ".jsx"
     test_file = CALL_FOLDER / f"repomap-call.test{suffix}"
 
     # import the module the way a test next to it would: TypeScript imports leave off '.ts'
@@ -263,10 +324,14 @@ def call_test_file(memory, module_file, expression, result_path):
     elif index:
         package_import = "const packageIndex = calledModule;\n"
 
-    test_file.write_text(CALL_TEST.format(
-        shown=expression.replace("\n", " ")[:200], test_import=runner.CALL_IMPORT, test_function=runner.CALL_FUNCTION,
-        test_name=json.dumps(CALL_TEST_NAME), module=json.dumps(target), package_import=package_import, result_path=json.dumps(str(result_path)),
-        expression=json.dumps(expression)))
+    common = dict(shown=expression.replace("\n", " ")[:200], test_import=runner.CALL_IMPORT,
+                  test_function=runner.CALL_FUNCTION, test_name=json.dumps(CALL_TEST_NAME), module=json.dumps(target),
+                  package_import=package_import, result_path=json.dumps(str(result_path)))
+    if is_jsx(expression):
+        bindings = "\n".join(f"  const {name} = pick({json.dumps(name)});" for name in names_in(expression))
+        test_file.write_text(RENDER_TEST.format(**common, bindings=bindings, expression=expression.strip()))
+    else:
+        test_file.write_text(CALL_TEST.format(**common, expression=json.dumps(expression)))
     return test_file
 
 

@@ -195,4 +195,15 @@ describe("TypeScript and JavaScript calls", () => {
     assert.deepStrictEqual([code("Cart { lines: Map(0) {} }"), code("[Function: f]"), code("[ 1, 2, ... 18 more items ]")],
       [undefined, undefined, undefined]);
   });
+  it("renders a React component with the props answered, leaving out empty ones so their defaults apply", () => {
+    // 'repomap callables' marks components; their args are the props and their template is JSX
+    const row: Callable = { name: "LineItem", line: 4, receiver: "", language: "javascript", component: true,
+      args: [{ name: "item", kind: "prop" }, { name: "onRemove", kind: "prop" }, { name: "compact", default: "false", kind: "prop" }],
+      params: ["item", "onRemove", "compact"], template: "<LineItem item={item} onRemove={onRemove} compact={compact} />" };
+    assert.strictEqual(callTemplate(row), "<LineItem item={item} onRemove={onRemove} compact={compact} />");
+    assert.strictEqual(callFromAnswers(row, { item: "{ sku: 'C3', qty: 1 }", onRemove: "() => {}" }),
+      "<LineItem item={{ sku: 'C3', qty: 1 }} onRemove={() => {}} />");
+    assert.deepStrictEqual(questionsFor(row, { item: { type: "Object", repr: "{ sku: 'A1', qty: 2 }" }, onRemove: { type: "function", repr: "ƒ" } })
+      .map(q => [q.name, q.value]), [["item", "{ sku: 'A1', qty: 2 }"], ["onRemove", ""], ["compact", ""]]);
+  });
 });
