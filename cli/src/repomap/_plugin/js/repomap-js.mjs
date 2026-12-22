@@ -55902,6 +55902,7 @@ function vitestTestId(task, projectRoot) {
 
 // src/repomap/_plugin/js/jest.mjs
 import { randomUUID } from "node:crypto";
+import { mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync as writeFileSync2 } from "node:fs";
 import { createRequire as createRequire2 } from "node:module";
 import path8 from "node:path";
 var ROOT_DESCRIBE_BLOCK_NAME = "ROOT_DESCRIBE_BLOCK";
@@ -55991,11 +55992,22 @@ function recordingEnvironment(Base) {
     }
   };
 }
+function jestGlobalSetup() {
+  rmSync(process.env.REPOMAP_PIECES, { recursive: true, force: true });
+  mkdirSync(process.env.REPOMAP_PIECES, { recursive: true });
+}
+function jestGlobalTeardown() {
+  const pieces = process.env.REPOMAP_PIECES;
+  const outputs = readdirSync(pieces).filter((name) => name.endsWith(".json")).map((name) => JSON.parse(readFileSync(path8.join(pieces, name), "utf8")));
+  writeFileSync2(process.env.REPOMAP_OUT, JSON.stringify(mergeOutputs(outputs)));
+}
 export {
   GLOBAL,
   Recorder,
   createRecordingTransformer,
   instrument,
+  jestGlobalSetup,
+  jestGlobalTeardown,
   jestTestId,
   mergeOutputs,
   recordingEnvironment,
