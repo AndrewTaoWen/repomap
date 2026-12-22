@@ -1,0 +1,15 @@
+{
+  "name": "shopkit-mocha",
+  "private": true,
+  "description": "The shopkit example in TypeScript, tested with Mocha through tsx: the fixture repomap's Mocha support is checked against.",
+  "type": "module",
+  "scripts": {
+    "test": "mocha"
+  },
+  "devDependencies": {
+    "@types/mocha": "10.0.10",
+    "@types/node": "22.19.3",
+    "mocha": "11.8.2",
+    "tsx": "4.23.16"
+  }
+}

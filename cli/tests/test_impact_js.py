@@ -11,9 +11,9 @@ EXAMPLE = CLI / "examples" / "shopkit-ts"
 pytestmark = pytest.mark.skipif(not shutil.which("node") or not (EXAMPLE / "node_modules").exists(),
                                 reason="needs Node and 'npm ci' in examples/shopkit-ts")
 
-# the tests that call roundCents, directly or through total, taxFor and receipt (see expected.json)
+# the tests that call roundCents, directly or through total, taxFor and receipt (see expected.json). The format tests
+# import money.ts too but never run roundCents: declaring it when the module loads runs none of its lines.
 RUN_ROUND_CENTS = {"tests/money.test.ts::round half up", "tests/money.test.ts::round already exact",
-                   "tests/money.test.ts::format usd", "tests/money.test.ts::format eur",
                    "tests/checkout.test.ts::total no tax region", "tests/checkout.test.ts::total with tax",
                    "tests/checkout.test.ts::total with coupon", "tests/checkout.test.ts::receipt"}
 
@@ -71,24 +71,24 @@ def test_impact_of_an_uncommitted_edit(recorded):
 
 
 def test_the_printed_vitest_command_runs_exactly_the_selected_tests(recorded):
-    """The 'Run them' line is a Vitest command a person can paste; it must run those 8 tests and no others."""
+    """The 'Run them' line is a Vitest command a person can paste; it must run those 6 tests and no others."""
     printed = repomap(recorded, "impact", "roundCents").stdout.strip().splitlines()[-1].strip()
     assert printed.startswith("npx vitest run ")
 
     command = printed.replace("npx vitest", f"node {recorded / 'node_modules/vitest/vitest.mjs'}", 1)
     run = subprocess.run(command, shell=True, cwd=recorded, capture_output=True, text=True)
     assert run.returncode == 0, run.stdout + run.stderr
-    assert "8 passed" in run.stdout
+    assert "6 passed" in run.stdout
     assert "failed" not in run.stdout
 
 
 def test_refresh_re_runs_only_the_tests_of_the_changed_function(recorded):
-    """After an edit inside roundCents, refresh re-traces its 8 tests (of 18) and keeps the other 10 recorded."""
+    """After an edit inside roundCents, refresh re-traces its 6 tests (of 18) and keeps the other 12 recorded."""
     edit_round_cents(recorded)
 
     refreshed = json.loads(repomap(recorded, "refresh", "--json").stdout)
 
-    assert refreshed["retraced"] == 8
+    assert refreshed["retraced"] == 6
     memory = json.loads((recorded / ".repomap" / "memory.json").read_text())
     assert len(memory["tests_map"]) == 18
     # the recording now matches the edited code, so nothing is left to re-run

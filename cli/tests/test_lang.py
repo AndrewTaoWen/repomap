@@ -242,3 +242,21 @@ def test_the_node_test_command_names_tests_with_spaces(tmp_path, monkeypatch):
     (tmp_path / "package.json").write_text('{"scripts": {"test": "node --import tsx --test"}}')
     command = lang.javascript.run_command({"runner": "node-test"}, ["tests/cart.test.ts::Cart::item count"])
     assert command == "node --import tsx --test --test-name-pattern '^(Cart item count)$' tests/cart.test.ts"
+
+
+def test_a_mocha_project_is_recorded_with_mocha(tmp_path):
+    """package.json listing mocha means the Mocha runner."""
+    (tmp_path / "package.json").write_text('{"devDependencies": {"mocha": "11.8.2"}}')
+    assert lang.javascript.detect_runner(tmp_path) == "mocha"
+
+
+def test_the_mocha_command_greps_full_titles():
+    """Mocha's '--grep' matches a test's describe blocks and title joined by spaces."""
+    command = lang.javascript.run_command({"runner": "mocha"}, ["tests/cart.test.ts::Cart::item count"])
+    assert command == "npx mocha tests/cart.test.ts --grep '^(Cart item count)$'"
+
+
+def test_mocha_failing_tests_are_not_a_broken_run():
+    """Mocha exits with the number of failures; a run that printed its summary ran, whatever the exit code."""
+    assert lang.mocha.could_not_run(2, "  16 passing (20ms)\n  2 failing\n") is None
+    assert lang.mocha.could_not_run(1, "Error: Cannot find module 'tsx'") == ["Error: Cannot find module 'tsx'"]

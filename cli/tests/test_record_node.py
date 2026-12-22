@@ -80,7 +80,7 @@ def test_the_printed_node_command_runs_exactly_the_selected_tests(recorded):
 
 
 def test_refresh_re_runs_only_the_tests_of_the_changed_function(tmp_path):
-    """After an edit inside roundCents, refresh re-traces its 8 tests (of 18) with node:test."""
+    """After an edit inside roundCents, refresh re-traces its 6 tests (of 18) with node:test."""
     project = copy_of_example(tmp_path)
     repomap(project, "record")
     money = project / "src" / "shopkit" / "money.ts"
@@ -88,7 +88,7 @@ def test_refresh_re_runs_only_the_tests_of_the_changed_function(tmp_path):
 
     refreshed = json.loads(repomap(project, "refresh", "--json").stdout)
 
-    assert refreshed["retraced"] == 8
+    assert refreshed["retraced"] == 6
     assert len(memory_of(project)["tests_map"]) == 18
 
 

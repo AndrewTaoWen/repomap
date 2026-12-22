@@ -1,6 +1,6 @@
 """The JavaScript/TypeScript adapter: what is the same whichever test runner a project uses. The source files, the
 bundled recorder and TypeScript reader, and how a recording's tests are named are shared; running the tests under
-the recorder is up to the project's runner (lang/vitest.py, lang/jest.py, lang/node_test.py), which the recording names.
+the recorder is up to the project's runner (lang/vitest.py, jest.py, mocha.py, node_test.py), which the recording names.
 """
 import hashlib, json, os, shutil, subprocess
 from pathlib import Path
@@ -162,8 +162,9 @@ def extract_static(package, files=None):
 
 
 # the runners register last: each one reads this module's shared parts
-from . import jest, node_test, vitest  # noqa: E402
+from . import jest, mocha, node_test, vitest  # noqa: E402
 
 RUNNERS[vitest.NAME] = vitest
 RUNNERS[jest.NAME] = jest
+RUNNERS[mocha.NAME] = mocha
 RUNNERS[node_test.NAME] = node_test
