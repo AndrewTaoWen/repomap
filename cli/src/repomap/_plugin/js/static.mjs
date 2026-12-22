@@ -158,9 +158,76 @@ export function readSources(sources) {
     // the first syntax error, as Python's 'compile' reports one
     const first = sourceFile.parseDiagnostics?.[0];
     const error = first ? [lineOf(first.start ?? 0), ts.flattenDiagnosticMessageText(first.messageText, " ")] : null;
-    read[fileName] = { functions, error };
+    read[fileName] = { functions, error, callables: callablesIn(sourceFile) };
   }
   return read;
+}
+
+// ---------- what 'repomap call' can call (decision D11: the editor asks the CLI) ----------
+
+/** The functions in a file that can be called on their own, with the call to offer for each: top-level functions
+ *  and stored arrows, and the constructors, methods and static methods of top-level classes. Each is
+ *  {name, className?, line (0-based), start, end (1-based), args: [{name, default?, kind}], receiver, params,
+ *  template}. 'receiver' is "this" for a method called on an instance, else "". Private and '#' members, getters and
+ *  setters are left out. */
+function callablesIn(sourceFile) {
+  const found = [];
+  const lineOf = position => sourceFile.getLineAndCharacterOfPosition(position).line;
+  const add = (node, name, fields) => {
+    const args = node.parameters.filter(param => !(ts.isIdentifier(param.name) && param.name.text === "this"))
+      .map((param, index) => parameterOf(param, index, sourceFile));
+    const params = args.map(arg => (arg.kind === "rest" ? `...${arg.name}` : arg.name));
+    const start = lineOf(node.getStart(sourceFile));
+    found.push({ name, ...fields, line: start, start: start + 1, end: lineOf(node.end) + 1, args, params });
+  };
+
+  for (const statement of sourceFile.statements) {
+    if (ts.isFunctionDeclaration(statement) && statement.body && statement.name) {
+      add(statement, statement.name.text, { receiver: "" });
+    } else if (ts.isVariableStatement(statement)) {
+      for (const declaration of statement.declarationList.declarations) {
+        const value = declaration.initializer && unwrap(declaration.initializer);
+        if (ts.isIdentifier(declaration.name) && value && (ts.isArrowFunction(value) || ts.isFunctionExpression(value))) {
+          add(value, declaration.name.text, { receiver: "" });
+        }
+      }
+    } else if (ts.isClassDeclaration(statement) && statement.name) {
+      const owner = statement.name.text;
+      const constructor = statement.members.find(member => ts.isConstructorDeclaration(member) && member.body);
+      const made = constructor ? found.length : -1;
+      if (constructor) add(constructor, "constructor", { className: owner, receiver: "" });
+      const construct = `new ${owner}(${made >= 0 ? found[made].params.join(", ") : ""})`;
+      for (const member of statement.members) {
+        if (!ts.isMethodDeclaration(member) || !member.body || ts.isPrivateIdentifier(member.name)) continue;
+        const modifiers = ts.getModifiers?.(member) ?? member.modifiers ?? [];
+        if (modifiers.some(modifier => modifier.kind === ts.SyntaxKind.PrivateKeyword ||
+                                       modifier.kind === ts.SyntaxKind.ProtectedKeyword)) continue;
+        const name = propertyName(member.name);
+        if (!name) continue;
+        const isStatic = modifiers.some(modifier => modifier.kind === ts.SyntaxKind.StaticKeyword);
+        add(member, name, { className: owner, receiver: isStatic ? "" : "this", construct });
+      }
+    }
+  }
+
+  for (const callable of found) {
+    const args = callable.params.join(", ");
+    if (callable.name === "constructor") callable.template = `new ${callable.className}(${args})`;
+    else if (callable.receiver === "this") callable.template = `${callable.construct}.${callable.name}(${args})`;
+    else callable.template = `${callable.className ? callable.className + "." : ""}${callable.name}(${args})`;
+    delete callable.construct;
+  }
+  return found;
+}
+
+/** A parameter as the caller sees it: its name ('arg1' for a destructured one), its default as written ('1',
+ *  'undefined' for an optional one), and whether it gathers the rest of the arguments. */
+function parameterOf(param, index, sourceFile) {
+  const name = ts.isIdentifier(param.name) ? param.name.text : `arg${index + 1}`;
+  const kind = param.dotDotDotToken ? "rest" : "any";
+  if (param.initializer) return { name, default: param.initializer.getText(sourceFile), kind };
+  if (param.questionToken) return { name, default: "undefined", kind };
+  return { name, kind };
 }
 
 /** How TypeScript should parse a file, from its extension: JSX is only allowed in .tsx and .jsx files. */

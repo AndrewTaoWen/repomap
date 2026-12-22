@@ -1575,6 +1575,28 @@ def call(a):
     return run
 
 
+def callables_command(a):
+    """'repomap callables FILE': the functions in a source file that 'repomap call' can call on their own, and the
+    call to offer for each. The VS Code extension asks this for its 'run with values' lenses, so each language's
+    rules live in the CLI (docs/typescript-design.md, D11). With --json it also gives every function's lines,
+    [start, end, name], nested ones included. With --stdin the text comes from standard input (an
+    editor's unsaved text); the file name still says the language."""
+    adapter = lang.for_file(a.file)
+    if not a.stdin and not Path(a.file).is_file():
+        sys.exit(f"repomap callables: no file {a.file}")
+    source = sys.stdin.read() if a.stdin else Path(a.file).read_text(errors="replace")
+    found = adapter.callables(source, a.file)
+    if a.json:
+        # every function's lines too, nested ones included, so the editor can find any recorded function's code
+        spans = [list(span) for span in functions(source, a.file)]
+        print(json.dumps({"language": adapter.NAME, "file": a.file, "callables": found, "functions": spans}))
+        return found
+    for callable_ in found:
+        name = f"{callable_['className']}.{callable_['name']}" if callable_.get("className") else callable_["name"]
+        print(f"{callable_['start']:5}  {name}: {callable_['template']}")
+    return found
+
+
 def trace_command(a):
     """'repomap trace -- CMD': trace a Python command or script, or a Node program in a TypeScript/JavaScript
     project, and save it as a run for the Flow view (repomap.runs)."""
@@ -1795,6 +1817,11 @@ def main():
     t.add_argument("--steps", type=int, default=2000, help="calls kept, in order (default 2000)")
     t.add_argument("--package", default=None, help="the package to trace (default: the recorded one, or a guess)")
     t.add_argument("--json", action="store_true")
+    k = sub.add_parser("callables", help="list the functions in a file that 'repomap call' can call, and the call "
+                       "to offer for each")
+    k.add_argument("file", help="a source file (.py, .ts, .js...)")
+    k.add_argument("--stdin", action="store_true", help="read the file's text from standard input")
+    k.add_argument("--json", action="store_true")
     v = sub.add_parser("serve")
     v.add_argument("--port", type=int, default=8765)
     v.add_argument("--host", default="127.0.0.1")
@@ -1816,6 +1843,8 @@ def main():
         flow(a)
     elif a.cmd == "call":
         call(a)
+    elif a.cmd == "callables":
+        callables_command(a)
     elif a.cmd == "trace":
         a.command = a.command[1:] if a.command[:1] == ["--"] else a.command
         trace_command(a)
