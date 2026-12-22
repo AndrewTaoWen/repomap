@@ -3,7 +3,7 @@
 Each function here answers one question that depends on the language. The CLI calls them through
 'repomap.lang.for_recording(memory)', so a second language only has to answer the same questions.
 """
-import json, os, sys
+import ast, json, os, sys
 from pathlib import Path
 
 NAME = "python"
@@ -102,3 +102,67 @@ def extract_static(package, files=None):
     from .. import static
 
     return static.extract(package, files=files)
+
+
+def callables(source, filename="<source>"):
+    """The functions in a source text that 'repomap call' can call on their own, with the call to offer for each
+    (decision D11: the editor asks the CLI instead of reading Python itself): top-level functions, and the methods of
+    top-level classes. Each is {name, className?, line (0-based, the 'def'), start, end (1-based), args: [{name,
+    default?, kind}], receiver ('self', 'cls' or ''), params, template}. Text that doesn't parse has none."""
+    try:
+        tree = ast.parse(source, filename)
+    except SyntaxError:
+        return []
+
+    found = []
+    for statement in tree.body:
+        if isinstance(statement, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            found.append(_callable(statement, source))
+        elif isinstance(statement, ast.ClassDef):
+            for member in statement.body:
+                if isinstance(member, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                    found.append(_callable(member, source, statement.name))
+    return found
+
+
+def _callable(function, source, class_name=None):
+    """One function or method as 'callables' lists it."""
+    arguments = function.args
+    segment = lambda node: ast.get_source_segment(source, node)  # noqa: E731
+
+    # defaults line up with the last positional parameters; keyword-only ones have their own (None when required)
+    positional = [(arg, "positional") for arg in arguments.posonlyargs] + [(arg, "any") for arg in arguments.args]
+    defaults = [None] * (len(positional) - len(arguments.defaults)) + list(arguments.defaults)
+    every = [(arg, kind, default) for (arg, kind), default in zip(positional, defaults)]
+    every += [(arg, "keyword", default) for arg, default in zip(arguments.kwonlyargs, arguments.kw_defaults)]
+
+    # a method's first parameter is what it is called on, unless it is a static method
+    is_static = any(isinstance(decorator, ast.Name) and decorator.id == "staticmethod"
+                    for decorator in function.decorator_list)
+    receiver = ""
+    if class_name and not is_static and every and every[0][0].arg in ("self", "cls"):
+        receiver = every.pop(0)[0].arg
+
+    args, params = [], []
+    for arg, kind, default in every:
+        if default is not None:
+            args.append({"name": arg.arg, "default": segment(default), "kind": kind})
+            params.append(f"{arg.arg}={segment(default)}")
+        else:
+            args.append({"name": arg.arg, "kind": kind})
+            params.append(f"{arg.arg}={arg.arg}" if kind == "keyword" else arg.arg)
+
+    # the call offered: 'parse_due(text, today)', 'TaskStore().add(title, due=None)', or 'TaskStore()' for __init__
+    joined = ", ".join(params)
+    if class_name and function.name == "__init__":
+        template = f"{class_name}({joined})"
+    elif class_name:
+        template = f"{class_name}().{function.name}({joined})"
+    else:
+        template = f"{function.name}({joined})"
+
+    entry = {"name": function.name, "line": function.lineno - 1, "start": function.lineno, "end": function.end_lineno,
+             "args": args, "receiver": receiver, "params": params, "template": template}
+    if class_name:
+        entry["className"] = class_name
+    return entry
