@@ -43,10 +43,12 @@ def calls_of(project):
 
 
 def test_the_language_and_package_are_found_without_options(recorded):
-    """A Vitest project is recorded as JavaScript, with src/shopkit as its package, without any flags."""
+    """A Vitest project is recorded as JavaScript with the Vitest runner, with src/shopkit as its package, without
+    any flags."""
     memory = memory_of(recorded)
     assert memory["language"] == "javascript"
     assert memory["package"] == "src/shopkit"
+    assert memory["runner"] == "vitest"  # so refresh runs the tests with the same runner
 
 
 def test_every_test_is_recorded_under_its_d4_name(recorded):

@@ -328,7 +328,7 @@ def check_source(m):
 def check_ran(raw, m=None):
     """Stop if the test runner could not run the tests (an import or collection error, a crash, bad usage). Failing
     tests are fine: they ran, so what they did is recorded."""
-    why = lang.for_recording(m or {}).could_not_run(raw["exit"], raw.get("output", ""))
+    why = lang.for_recording(m or {}).could_not_run(raw["exit"], raw.get("output", ""), m)
     if why is not None:
         sys.exit("Not refreshed: the tests could not run. The recording is unchanged.\n" + "\n".join(why))
 
@@ -603,7 +603,8 @@ def plan_javascript_record(a):
                           ("--part-size", getattr(a, "part_size", None))):
         if given:
             sys.exit(f"{option} only works with Python projects for now.")
-    adapter.vitest_entry(Path("."))  # stops early, with what to do, when Vitest isn't installed
+    runner = adapter.runner_named(a.runner)
+    runner.entry(Path("."))  # stops early, with what to do, when the runner isn't installed
 
     package = (a.package or "").rstrip("/") or adapter.guess_package()
     if not package:
@@ -618,6 +619,8 @@ def plan_javascript_record(a):
 def record(a):
     language = getattr(a, "language", None) or lang.detect()
     if language == lang.javascript.NAME:
+        # the runner from package.json; a recording names it, so refresh and impact use the same one
+        a.runner = lang.javascript.detect_runner() or lang.javascript.DEFAULT_RUNNER
         package, paths = plan_javascript_record(a)
         a.package = package
         a.python = lang.javascript.guess_interpreter()
@@ -664,6 +667,8 @@ def record_planned(a, language, package, paths):
                              repr_len=getattr(a, "repr_len", 300), trust_repr=getattr(a, "trust_repr", None) or []))
     if getattr(a, "steps_for", None):  # caps raised for single tests with 'flow run --steps'
         m["trace_opts"]["steps_for"] = a.steps_for
+    if getattr(a, "runner", None):  # JS only: the test runner, so refresh runs the tests the same way
+        m["runner"] = a.runner
     if getattr(a, "hide_tests", False):
         m["hide_tests"] = True
     if getattr(a, "pytest_args", None):  # kept, so refresh and graph update run the tests the same way
