@@ -17,6 +17,10 @@ from . import javascript
 
 NAME = "node-test"
 
+# how the one-test file 'repomap call' writes gets its test function
+CALL_IMPORT = 'import { test } from "node:test";\n'
+CALL_FUNCTION = "test"
+
 # Node exits with 1 when tests fail, so 0 and 1 both mean the tests ran
 RAN_EXIT_CODES = (0, 1)
 

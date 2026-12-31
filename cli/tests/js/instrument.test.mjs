@@ -179,3 +179,13 @@ test("tsc's 'exports.fn = fn' doesn't count as running fn's first line", async (
   const rewritten = instrument(code, { filename, packageRoot: PACKAGE });
   assert.doesNotMatch(rewritten.code.split("function half")[0], /\.line\(/);
 });
+
+test("tsc's re-export getters aren't recorded as calls", async () => {
+  // ts-jest compiles 'export { Cart } from "./cart"' to a getter on 'exports'; reading 'Cart' runs it, and a test that
+  // imports the package's index must not show a call for each name it reads
+  const { instrument } = await import("../../src/repomap/_plugin/js/instrument.mjs");
+  const filename = path.join(PACKAGE, "index.ts");
+  const code = 'Object.defineProperty(exports, "Cart", { enumerable: true, get: function () { return cart_1.Cart; } });\n';
+  const rewritten = instrument(code, { filename, packageRoot: PACKAGE });
+  assert.doesNotMatch(rewritten.code, /\.call\(/);
+});

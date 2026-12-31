@@ -178,6 +178,20 @@ export class Recorder {
     if (frame.row !== null && VALUES) frame.test.rows[frame.row][5] = short(value);
   }
 
+  // ---------- for 'repomap call' ----------
+
+  /** {type, repr} of a value, as rows show them. Calls the value's own code may make while it is shown (a custom
+   *  inspect, a getter) are not recorded: they are repomap looking, not the program running. */
+  describe(value) {
+    const test = this.test;
+    this.test = null;
+    try {
+      return short(value);
+    } finally {
+      this.test = test;
+    }
+  }
+
   // ---------- output ----------
 
   /** Everything recorded so far, in the tracer's JSON shape. */

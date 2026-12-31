@@ -1539,14 +1539,25 @@ def flow(a):
                   f"{len(result['rows'])}. To keep them all: repomap flow run {shlex.quote(a.test)} --steps {more}")
 
 
+def unrecorded_memory():
+    """What 'call' and 'trace' need to know about a project that has no recording yet: its language, and for Python
+    the package and interpreter, for TypeScript/JavaScript the package and test runner."""
+    if lang.detect() == lang.javascript.NAME:
+        return dict(language=lang.javascript.NAME, package=lang.javascript.guess_package(), trace_opts={},
+                    runner=lang.javascript.detect_runner() or lang.javascript.DEFAULT_RUNNER,
+                    python=lang.javascript.guess_interpreter())
+    return dict(package=guess_package(), python=guess_python(), trace_opts={})
+
+
 def call(a):
     """'repomap call MODULE:EXPR': trace one function call with the values you give and save it as a run that the Flow
     view can follow (repomap.runs). Works before 'repomap record', and in a repo without tests."""
     from . import runs
-    memory = json.loads(MEM.read_text()) if MEM.exists() else \
-        dict(package=guess_package(), python=guess_python(), trace_opts={})
+    memory = json.loads(MEM.read_text()) if MEM.exists() else unrecorded_memory()
     if a.package:
         memory["package"] = a.package.rstrip("/")
+    if a.test and memory.get("language") == lang.javascript.NAME:
+        sys.exit("repomap call --from doesn't work for TypeScript/JavaScript projects yet.")
     if a.test:
         if not MEM.exists():
             sys.exit("repomap call --from needs a recording. Run 'repomap record' first.")
@@ -1769,7 +1780,8 @@ def main():
     fl.add_argument("--json", action="store_true")
     c = sub.add_parser("call", help="trace one function call with values you give, to follow in the Flow view")
     c.add_argument("expression", nargs="?", help="MODULE:EXPRESSION, e.g. \"taskboard.forms:parse_due('next week', "
-                   "date(2026, 11, 25))\"")
+                   "date(2026, 11, 25))\"; in a TypeScript/JavaScript project FILE:EXPRESSION, e.g. "
+                   "\"src/shop/money.ts:roundCents(1.005)\"")
     c.add_argument("--package", default=None, help="the package to trace (default: the recorded one, or a guess)")
     c.add_argument("--json", action="store_true")
     c.add_argument("--from", dest="test", metavar="TEST", help="re-run this recorded test up to a call of --function, "

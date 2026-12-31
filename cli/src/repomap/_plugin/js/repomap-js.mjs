@@ -55522,7 +55522,12 @@ function isExportGetter(functionPath) {
   const property = functionPath.parentPath;
   const object = property?.parentPath;
   const call = object?.parentPath;
-  return Boolean(property?.isObjectProperty() && property.node.value === functionPath.node && object.isObjectExpression() && call?.isCallExpression() && call.node.arguments[1] === object.node && call.node.callee.type === "Identifier" && call.node.callee.name === "__export");
+  if (!(property?.isObjectProperty() && property.node.value === functionPath.node && object.isObjectExpression() && call?.isCallExpression())) {
+    return false;
+  }
+  const { callee, arguments: args } = call.node;
+  if (callee.type === "Identifier" && callee.name === "__export") return args[1] === object.node;
+  return callee.type === "MemberExpression" && callee.object.type === "Identifier" && callee.object.name === "Object" && callee.property.type === "Identifier" && callee.property.name === "defineProperty" && args[0]?.type === "Identifier" && args[0].name === "exports" && args[2] === object.node;
 }
 function recordingPlugin({ types: t }, original) {
   const recorder = () => t.identifier(GLOBAL);
@@ -55855,6 +55860,18 @@ var Recorder = class {
     }
     if (frame.sampled) note(info.returns, value2);
     if (frame.row !== null && VALUES) frame.test.rows[frame.row][5] = short(value2);
+  }
+  // ---------- for 'repomap call' ----------
+  /** {type, repr} of a value, as rows show them. Calls the value's own code may make while it is shown (a custom
+   *  inspect, a getter) are not recorded: they are repomap looking, not the program running. */
+  describe(value2) {
+    const test = this.test;
+    this.test = null;
+    try {
+      return short(value2);
+    } finally {
+      this.test = test;
+    }
   }
   // ---------- output ----------
   /** Everything recorded so far, in the tracer's JSON shape. */

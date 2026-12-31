@@ -108,16 +108,28 @@ function isCompilerBookkeeping(statement) {
     BOOKKEEPING.has(expression.callee.name);
 }
 
-/** Whether a function is one of the getters esbuild writes when it compiles ES exports to CommonJS (as tsx does
- *  for required files): '__export(exports, { Cart: () => Cart })'. Its source map points at the exported class or
- *  function, so without this check it would be recorded as a second function of that name. */
+/** Whether a function is one of the getters a compiler writes when it turns ES exports into CommonJS: esbuild's
+ *  '__export(exports, { Cart: () => Cart })' (as tsx does for required files), or tsc's and Babel's
+ *  'Object.defineProperty(exports, "Cart", { enumerable: true, get: function () { return cart_1.Cart; } })' for a
+ *  re-export (as ts-jest does). Its source map points at the export, so without this check reading an export would
+ *  be recorded as a call. */
 function isExportGetter(functionPath) {
   const property = functionPath.parentPath;
   const object = property?.parentPath;
   const call = object?.parentPath;
-  return Boolean(property?.isObjectProperty() && property.node.value === functionPath.node && object.isObjectExpression() &&
-                 call?.isCallExpression() && call.node.arguments[1] === object.node &&
-                 call.node.callee.type === "Identifier" && call.node.callee.name === "__export");
+  if (!(property?.isObjectProperty() && property.node.value === functionPath.node && object.isObjectExpression() &&
+        call?.isCallExpression())) {
+    return false;
+  }
+  const { callee, arguments: args } = call.node;
+
+  // esbuild: '__export(target, { name: () => name })'
+  if (callee.type === "Identifier" && callee.name === "__export") return args[1] === object.node;
+
+  // tsc and Babel CommonJS: 'Object.defineProperty(exports, "name", { enumerable: true, get: function () {...} })'
+  return callee.type === "MemberExpression" && callee.object.type === "Identifier" && callee.object.name === "Object" &&
+         callee.property.type === "Identifier" && callee.property.name === "defineProperty" &&
+         args[0]?.type === "Identifier" && args[0].name === "exports" && args[2] === object.node;
 }
 
 function recordingPlugin({ types: t }, original) {

@@ -19,6 +19,10 @@ from . import javascript
 
 NAME = "jest"
 
+# how the one-test file 'repomap call' writes gets its test function
+CALL_IMPORT = ""
+CALL_FUNCTION = "test"
+
 # the config file names Jest looks for, in its own order ('jest.config.ts' needs ts-node, which repomap can't load)
 JEST_CONFIGS = ("jest.config.js", "jest.config.cjs", "jest.config.mjs", "jest.config.json")
 
@@ -106,11 +110,18 @@ def write_files(project, package, memory):
             "}\n")
 
     (folder / "jest.config.mjs").write_text(f"""// Written by 'repomap record'. Loads the project's own Jest config and adds repomap's recorder.
+import path from "node:path";
 {own_config(project)}
 
 const resolved = typeof own === "function" ? await own() : own;
+
+// 'repomap call' runs one test file in .repomap/call/, which the project's own 'roots' and 'testMatch' may not reach
+const callFile = process.env.REPOMAP_CALL_FILE;
+const callOnly = callFile ? {{ roots: [path.dirname(callFile)], testMatch: ["**/repomap-call.test.*"], testRegex: undefined }} : {{}};
+
 export default {{
   ...resolved,
+  ...callOnly,
   rootDir: {json.dumps(str(project.resolve()))},
   cache: false,
   transform: {json.dumps(transform)},
