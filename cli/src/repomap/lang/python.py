@@ -159,9 +159,15 @@ def could_not_run(exit_code, output, memory=None):
 
 
 def run_command(memory, tests):
-    """The command a person runs to run these tests themselves (at most 40 of them, then '…')."""
-    more = " …" if len(tests) > 40 else ""
-    return f"{memory['python']} -m pytest -q " + " ".join(tests[:40]) + more
+    """The command a person runs to run these tests themselves. Up to 40 tests are named one by one (a
+    parametrized test once, without its '[case]'); past that, their test files are named instead."""
+    if len(tests) >= 40:
+        named = sorted({test.split("::", 1)[0] for test in tests})
+    else:
+        named = sorted({test.split("[")[0] for test in tests})
+
+    more = " …" if len(named) > 40 else ""
+    return f"{memory['python']} -m pytest -q " + " ".join(named[:40]) + more
 
 
 def guess_package():
