@@ -20,6 +20,10 @@ after it a JavaScript expression that can use that file's exports and the packag
 file into .repomap/call/ and runs it with the project's own test runner (Vitest, Jest, Mocha or node:test), so the
 project's TypeScript settings apply (docs/typescript-design.md, D12).
 
+'repomap call --from TEST --function KEY --set NAME=EXPR' works there too. The recorder swaps the arguments when the
+test reaches that call, and each expression can use the call's own arguments ('qty=qty*5'). Unlike the Python version,
+a closure or an async function can be called this way.
+
 Like calls.json, runs.json holds the values that went in and came back. It is local data, don't commit it.
 """
 import json, os, re, sys, tempfile, time
@@ -224,17 +228,21 @@ def call_javascript(spec, memory, trace):
 def call_from_test(test, key, nth, sets, memory, calls, trace):
     """Re-run a recorded test up to its nth call of the function, replace the arguments in sets ("name=expression"), and
     save what that call does as a run. The arguments left alone are the test's own objects (_plugin/repomap_replay)."""
+    is_javascript = memory.get("language") == "javascript"
     if not key or ":" not in key:
-        sys.exit("repomap call --from needs --function KEY, e.g. taskboard/forms.py:parse_due")
+        sys.exit("repomap call --from needs --function KEY, e.g. " +
+                 ("shopkit/cart.ts:Cart.add" if is_javascript else "taskboard/forms.py:parse_due"))
     chosen = {}
     for item in sets:
         name, sep, expr = item.partition("=")
         if not sep or not name.strip().isidentifier():
             sys.exit(f"repomap call: --set needs NAME=EXPRESSION, not {item!r}")
-        try:
-            compile(expr.strip(), "<repomap call>", "eval")
-        except SyntaxError as error:
-            sys.exit(f"repomap call: {name.strip()}={expr.strip()} is not a Python expression ({error.msg})")
+        # a JavaScript expression is checked by the recorder, when it is worked out
+        if not is_javascript:
+            try:
+                compile(expr.strip(), "<repomap call>", "eval")
+            except SyntaxError as error:
+                sys.exit(f"repomap call: {name.strip()}={expr.strip()} is not a Python expression ({error.msg})")
         chosen[name.strip()] = expr.strip()
     recorded = calls.get(test)
     if recorded is None:
@@ -248,7 +256,7 @@ def call_from_test(test, key, nth, sets, memory, calls, trace):
                             "cleanup" if teardown_seq is not None and seq >= teardown_seq else "test")
     seq = seqs[nth - 1]
     place = sum(1 for other in seqs if other <= seq and phase_of(other) == phase_of(seq))
-    module = re.sub(r"(/__init__)?\.py$", "", key.split(":")[0]).replace("/", ".")
+    module = key.split(":")[0] if is_javascript else re.sub(r"(/__init__)?\.py$", "", key.split(":")[0]).replace("/", ".")
     short_name = key.split(":", 1)[1]
     with tempfile.TemporaryDirectory() as folder:
         out = os.path.join(folder, "result.json")
@@ -258,7 +266,9 @@ def call_from_test(test, key, nth, sets, memory, calls, trace):
         try:
             result = json.loads(Path(out).read_text())
         except (OSError, ValueError):
-            why = "\n".join(line for line in raw["output"].splitlines() if line.startswith(("E  ", "ERROR")))[-1000:]
+            error_line = (lambda line: "Error" in line and "ReplayStop" not in line) if is_javascript else \
+                (lambda line: line.startswith(("E  ", "ERROR")))
+            why = "\n".join(line.strip() for line in raw["output"].splitlines() if error_line(line))[-1000:]
             sys.exit(f"repomap call: {test} no longer reaches call {nth} of {short_name}." + (f"\n{why}" if why else ""))
     if "refused" in result:
         sys.exit(f"repomap call: can't call {short_name} from {test}: {result['refused']}.")

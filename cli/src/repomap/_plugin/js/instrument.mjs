@@ -193,7 +193,9 @@ function recordingPlugin({ types: t }, original) {
             for (const name of Object.keys(t.getBindingIdentifiers(param))) names.push(name);
           }
 
-          // the original body, now inside an arrow; an expression body gets its line call in front
+          // the original body, now inside an arrow that takes the parameters again: the recorder passes it the
+          // arguments, so 'repomap call --from' can hand it other values; an expression body gets its line call
+          // in front
           let inner;
           if (t.isBlockStatement(node.body)) {
             inner = node.body;
@@ -201,7 +203,7 @@ function recordingPlugin({ types: t }, original) {
             const marker = lineStatement(node.body);
             inner = marker ? t.sequenceExpression([marker.expression, node.body]) : node.body;
           }
-          const arrow = t.arrowFunctionExpression([], inner, node.async);
+          const arrow = t.arrowFunctionExpression(names.map(n => t.identifier(n)), inner, node.async);
           const call = t.callExpression(
             t.memberExpression(recorder(), t.identifier(node.async ? "callAsync" : "call")),
             [t.stringLiteral(key), t.numericLiteral(where.line), t.arrayExpression(names.map(n => t.stringLiteral(n))),
