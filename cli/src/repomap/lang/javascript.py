@@ -108,6 +108,12 @@ def functions(source, filename):
     return sorted((tuple(span) for span in found), key=lambda span: (span[0], -span[1]))
 
 
+def callables(source, filename):
+    """The functions in a source text that 'repomap call' can call on their own, with the call to offer for each
+    (_plugin/js/static.mjs, callablesIn). The file name only says how to parse it."""
+    return read_sources({filename: source})[filename]["callables"]
+
+
 def read_sources(texts):
     """{file name: {'functions': [[start, end, name]], 'error': [line, message] or None}} for {file name: text}, read
     by the bundled TypeScript reader in one Node process. Texts read before come from READ_CACHE."""
