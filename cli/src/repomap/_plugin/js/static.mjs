@@ -127,6 +127,16 @@ export function extractStatic(packageRoot, only = null) {
         if (target && inPackage(target.getSourceFile().fileName)) arrows.add([owner, keyOf(target), "calls"]);
       }
 
+      // React: '<LineItem item={item} />' inside a component is a 'renders' arrow to LineItem
+      if (ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) {
+        const target = componentTarget(checker, node.tagName);
+        // a tag inside a nameless callback ('items.map(item => <LineItem />)') is rendered by the component around it
+        const renderer = owner?.replace(/(\.<anonymous:\d+>)+$/, "");
+        if (target && renderer && inPackage(target.getSourceFile().fileName)) {
+          arrows.add([renderer, keyOf(target), "renders"]);
+        }
+      }
+
       ts.forEachChild(node, child => visit(child, nextOwner, nextParent));
     };
     ts.forEachChild(sourceFile, child => visit(child, `${rel}:${MODULE_LEVEL}`, rel));
@@ -266,6 +276,24 @@ function callTarget(checker, call) {
     if (!ts.isNewExpression(call)) return null;
     return declaration.members.find(member => ts.isConstructorDeclaration(member) && member.body) ?? declaration;
   }
+  return isFunctionLike(declaration) && declaration.body ? declaration : null;
+}
+
+/** The component a JSX tag names: a function or class component, also through 'memo(...)' and 'forwardRef(...)'.
+ *  Lower-case tags ('div') are HTML elements, not components. */
+function componentTarget(checker, tagName) {
+  const name = ts.isPropertyAccessExpression(tagName) ? tagName.name.text : ts.isIdentifier(tagName) ? tagName.text : "";
+  if (!/^[A-Z]/.test(name)) return null;
+  let declaration = declarationOf(checker, tagName);
+  if (declaration && ts.isVariableDeclaration(declaration)) declaration = declaration.initializer && unwrap(declaration.initializer);
+
+  // 'memo(forwardRef(function Row() {...}))': the component is the innermost function
+  while (declaration && ts.isCallExpression(declaration) && WRAPPERS.has(calleeName(declaration.expression)) &&
+         declaration.arguments[0]) {
+    declaration = unwrap(declaration.arguments[0]);
+  }
+  if (!declaration) return null;
+  if (ts.isClassLike(declaration)) return declaration;
   return isFunctionLike(declaration) && declaration.body ? declaration : null;
 }
 

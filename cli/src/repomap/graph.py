@@ -3,7 +3,8 @@
 Two layers of arrows share one set of dots:
   runtime  call edges the tracer saw while the suite ran (memory.json "edges"). The source of truth.
   static   calls, imports and subclasses read from the source (repomap.static). A fallback: a static call arrow
-           counts only when no test ever ran its caller. imports/inherits have no runtime twin, so they always count.
+           counts only when no test ever ran its caller. imports/inherits have no runtime twin, so they always count,
+           and so do renders (a React component's JSX uses another component: '<LineItem />' in CartPage).
 
 Tables
   dots(key, kind, parent, file, start, end, traced)       module | module_level | class | function; parent links
@@ -381,7 +382,7 @@ STEP = 0.9          # confidence kept per arrow followed backwards
 STATIC_WEIGHT = 0.5  # an arrow read only from source counts half
 GUESS_WEIGHT = 0.8   # and a call linked only by a unique method name counts a little less again
 CUTOFF = 0.3         # stop walking once confidence drops below this
-WALK_KINDS = ("calls", "calls_by_name", "inherits")
+WALK_KINDS = ("calls", "calls_by_name", "inherits", "renders")
 
 
 TEST_DIRS = {"tests", "test", "testing"}

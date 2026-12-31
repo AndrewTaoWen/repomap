@@ -156,3 +156,16 @@ def test_steps_are_not_counted_as_code(recorded):
     from repomap import graph, graphmetrics
     db = graph.connect(recorded / ".repomap" / "graph.db")
     assert not any(unit.startswith("<step>") for unit in graphmetrics.traced_reach(db))
+
+
+def test_a_change_to_a_child_component_reaches_the_component_that_renders_it(recorded):
+    """React, not CartPage, calls LineItem, so no call arrow joins them; the '<LineItem />' in CartPage's JSX is a
+    'renders' arrow, and impact follows it from LineItem to CartPage."""
+    from repomap import graph
+    db = graph.connect(recorded / ".repomap" / "graph.db")
+    renders = set(db.execute("SELECT src, dst FROM effective_arrows WHERE kind = 'renders'"))
+    assert renders == {("shop-ui/CartPage.tsx:CartPage", "shop-ui/LineItem.tsx:LineItem"),
+                       ("shop-ui/CartPage.tsx:CartPage", "shop-ui/DiscountForm.tsx:DiscountForm")}
+    result = graph.impact(db, {"shop-ui/LineItem.tsx:LineItem"})
+    page = next(item for item in result["downstream"] if item["key"] == "shop-ui/CartPage.tsx:CartPage")
+    assert page["via"] == "shop-ui/LineItem.tsx:LineItem" and page["source"] == "static"
