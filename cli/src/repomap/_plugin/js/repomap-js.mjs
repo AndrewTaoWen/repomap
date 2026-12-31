@@ -6004,7 +6004,7 @@ var require_node = __commonJS({
     var feature = require_feature().default;
     var region = require_region().default;
     var fs5 = __require("fs");
-    var path8 = __require("path");
+    var path9 = __require("path");
     var BrowserslistError = require_error();
     var IS_SECTION = /^\s*\[(.+)]\s*$/;
     var CONFIG_PATTERN = /^browserslist-config-/;
@@ -6060,18 +6060,18 @@ var require_node = __commonJS({
       return getPathType(dir) === PATHTYPE_DIR;
     }
     function checkConfigTypo(correct) {
-      var typo = path8.join(
-        path8.dirname(correct),
-        path8.basename(correct).replace("browserslist", "browserlist")
+      var typo = path9.join(
+        path9.dirname(correct),
+        path9.basename(correct).replace("browserslist", "browserlist")
       );
       if (isFile2(typo) && !isFile2(correct)) {
         throw new BrowserslistError(
-          "`" + path8.basename(typo) + "` instead of `" + path8.basename(correct) + "` in " + path8.dirname(typo)
+          "`" + path9.basename(typo) + "` instead of `" + path9.basename(correct) + "` in " + path9.dirname(typo)
         );
       }
     }
     function eachParent(file3, callback, cache3) {
-      var loc = path8.resolve(file3);
+      var loc = path9.resolve(file3);
       var pathsForCacheResult = [];
       var result;
       do {
@@ -6091,7 +6091,7 @@ var require_node = __commonJS({
           result = locResult;
           break;
         }
-      } while (loc !== (loc = path8.dirname(loc)));
+      } while (loc !== (loc = path9.dirname(loc)));
       if (cache3 && !process.env.BROWSERSLIST_DISABLE_CACHE) {
         pathsForCacheResult.forEach(function(cachePath) {
           cache3[cachePath] = result;
@@ -6101,8 +6101,8 @@ var require_node = __commonJS({
     }
     function pathInRoot(p) {
       if (!process.env.BROWSERSLIST_ROOT_PATH) return true;
-      var rootPath = path8.resolve(process.env.BROWSERSLIST_ROOT_PATH);
-      if (path8.relative(rootPath, p).substring(0, 2) === "..") {
+      var rootPath = path9.resolve(process.env.BROWSERSLIST_ROOT_PATH);
+      if (path9.relative(rootPath, p).substring(0, 2) === "..") {
         return false;
       }
       return true;
@@ -6163,7 +6163,7 @@ var require_node = __commonJS({
       if (file3 in parseConfigCache) {
         return parseConfigCache[file3];
       }
-      var isPackage = path8.basename(file3) === "package.json";
+      var isPackage = path9.basename(file3) === "package.json";
       var result = isPackage ? parsePackage(file3) : module.exports.readConfig(file3);
       if (!process.env.BROWSERSLIST_DISABLE_CACHE) {
         parseConfigCache[file3] = result;
@@ -6248,7 +6248,7 @@ var require_node = __commonJS({
         }
         var stats = __require(
           // Use forward slashes for module paths, also on Windows.
-          __require.resolve(path8.posix.join(name, "browserslist-stats.json"), {
+          __require.resolve(path9.posix.join(name, "browserslist-stats.json"), {
             paths: ["."]
           })
         );
@@ -6260,11 +6260,11 @@ var require_node = __commonJS({
           stats = opts.stats;
         } else if (process.env.BROWSERSLIST_STATS) {
           stats = process.env.BROWSERSLIST_STATS;
-        } else if (opts.path && path8.resolve && fs5.existsSync) {
+        } else if (opts.path && path9.resolve && fs5.existsSync) {
           stats = eachParent(
             opts.path,
             function(dir) {
-              var file3 = path8.join(dir, "browserslist-stats.json");
+              var file3 = path9.join(dir, "browserslist-stats.json");
               return isFile2(file3) ? file3 : void 0;
             },
             statCache
@@ -6378,9 +6378,9 @@ var require_node = __commonJS({
         return eachParent(
           from,
           function(dir) {
-            var config = path8.join(dir, "browserslist");
-            var pkg = path8.join(dir, "package.json");
-            var rc = path8.join(dir, ".browserslistrc");
+            var config = path9.join(dir, "browserslist");
+            var pkg = path9.join(dir, "package.json");
+            var rc = path9.join(dir, ".browserslistrc");
             var pkgBrowserslist;
             if (isFile2(pkg)) {
               try {
@@ -6593,7 +6593,7 @@ var require_browserslist = __commonJS({
     var agents = require_agents2().agents;
     var e2c = require_versions();
     var jsEOL = require_release_schedule();
-    var path8 = __require("path");
+    var path9 = __require("path");
     var BrowserslistError = require_error();
     var env2 = require_node();
     var parseWithoutCache = require_parse2();
@@ -6941,7 +6941,7 @@ var require_browserslist = __commonJS({
     function prepareOpts(opts) {
       if (typeof opts === "undefined") opts = {};
       if (typeof opts.path === "undefined") {
-        opts.path = path8.resolve ? path8.resolve(".") : ".";
+        opts.path = path9.resolve ? path9.resolve(".") : ".";
       }
       return opts;
     }
@@ -7070,7 +7070,7 @@ var require_browserslist = __commonJS({
       if (typeof queries === "undefined" || queries === null) {
         var config = env2.loadConfigWithSource(opts);
         queries = config.queries || browserslist2.defaults;
-        if (config.file) configFile = path8.resolve(config.file);
+        if (config.file) configFile = path9.resolve(config.file);
       }
       return {
         browsers: browserslist2(queries, opts),
@@ -7118,7 +7118,7 @@ var require_browserslist = __commonJS({
         data = browserslist2.usage.global;
       } else if (stats === "my stats") {
         var opts = {};
-        opts.path = path8.resolve ? path8.resolve(".") : ".";
+        opts.path = path9.resolve ? path9.resolve(".") : ".";
         var customStats = env2.getStat(opts, browserslist2.data);
         if (!customStats) {
           throw new BrowserslistError("Custom usage statistics was not provided");
@@ -38059,9 +38059,9 @@ var {
   cloneNode: cloneNode3,
   identifier: identifier3
 } = lib_exports;
-function deep(obj, path8, value2) {
+function deep(obj, path9, value2) {
   try {
-    const parts = path8.split(".");
+    const parts = path9.split(".");
     let last2 = parts.shift();
     while (parts.length > 0) {
       obj = obj[last2];
@@ -38073,7 +38073,7 @@ function deep(obj, path8, value2) {
       return obj[last2];
     }
   } catch (e) {
-    e.message += ` (when accessing ${path8})`;
+    e.message += ` (when accessing ${path9})`;
     throw e;
   }
 }
@@ -38094,15 +38094,15 @@ function permuteHelperAST(ast, metadata, bindingName, localBindings, getDependen
       while (bindings.has(newName)) newName = "_" + newName;
     }
     if (newName !== name) {
-      for (const path8 of paths) {
-        deep(ast, path8, identifier3(newName));
+      for (const path9 of paths) {
+        deep(ast, path9, identifier3(newName));
       }
     }
   }
   for (const [name, paths] of Object.entries(dependencies)) {
     const ref = typeof getDependency === "function" && getDependency(name) || identifier3(name);
-    for (const path8 of paths) {
-      deep(ast, path8, cloneNode3(ref));
+    for (const path9 of paths) {
+      deep(ast, path9, cloneNode3(ref));
     }
   }
   adjustAst?.(ast, exportName, (map) => {
@@ -38705,16 +38705,16 @@ function parseAbsoluteUrl(input) {
 }
 function parseFileUrl(input) {
   const match = fileRegex.exec(input);
-  const path8 = match[2];
-  return makeUrl("file:", "", match[1] || "", "", isAbsolutePath(path8) ? path8 : "/" + path8, match[3] || "", match[4] || "");
+  const path9 = match[2];
+  return makeUrl("file:", "", match[1] || "", "", isAbsolutePath(path9) ? path9 : "/" + path9, match[3] || "", match[4] || "");
 }
-function makeUrl(scheme, user, host, port, path8, query, hash) {
+function makeUrl(scheme, user, host, port, path9, query, hash) {
   return {
     scheme,
     user,
     host,
     port,
-    path: path8,
+    path: path9,
     query,
     hash,
     type: 7
@@ -38744,11 +38744,11 @@ function parseUrl(input) {
   url.type = input ? input.startsWith("?") ? 3 : input.startsWith("#") ? 2 : 4 : 1;
   return url;
 }
-function stripPathFilename(path8) {
-  if (path8.endsWith("/.."))
-    return path8;
-  const index3 = path8.lastIndexOf("/");
-  return path8.slice(0, index3 + 1);
+function stripPathFilename(path9) {
+  if (path9.endsWith("/.."))
+    return path9;
+  const index3 = path9.lastIndexOf("/");
+  return path9.slice(0, index3 + 1);
 }
 function mergePaths(url, base) {
   normalizePath(base, base.type);
@@ -38786,14 +38786,14 @@ function normalizePath(url, type) {
     pieces[pointer++] = piece;
     positive++;
   }
-  let path8 = "";
+  let path9 = "";
   for (let i = 1; i < pointer; i++) {
-    path8 += "/" + pieces[i];
+    path9 += "/" + pieces[i];
   }
-  if (!path8 || addTrailingSlash && !path8.endsWith("/..")) {
-    path8 += "/";
+  if (!path9 || addTrailingSlash && !path9.endsWith("/..")) {
+    path9 += "/";
   }
-  url.path = path8;
+  url.path = path9;
 }
 function resolve(input, base) {
   if (!input && !base)
@@ -38834,13 +38834,13 @@ function resolve(input, base) {
     case 3:
       return queryHash;
     case 4: {
-      const path8 = url.path.slice(1);
-      if (!path8)
+      const path9 = url.path.slice(1);
+      if (!path9)
         return queryHash || ".";
-      if (isRelative(base || input) && !isRelative(path8)) {
-        return "./" + path8 + queryHash;
+      if (isRelative(base || input) && !isRelative(path9)) {
+        return "./" + path9 + queryHash;
       }
-      return path8 + queryHash;
+      return path9 + queryHash;
     }
     case 5:
       return url.path + queryHash;
@@ -38850,10 +38850,10 @@ function resolve(input, base) {
 }
 
 // node_modules/@jridgewell/trace-mapping/dist/trace-mapping.mjs
-function stripFilename(path8) {
-  if (!path8) return "";
-  const index3 = path8.lastIndexOf("/");
-  return path8.slice(0, index3 + 1);
+function stripFilename(path9) {
+  if (!path9) return "";
+  const index3 = path9.lastIndexOf("/");
+  return path9.slice(0, index3 + 1);
 }
 function resolver(mapUrl, sourceRoot) {
   const from = stripFilename(mapUrl);
@@ -44477,12 +44477,12 @@ var TraversalContext = class {
   }
   queue = null;
   priorityQueue = null;
-  maybeQueue(path8, notPriority) {
+  maybeQueue(path9, notPriority) {
     if (this.queue) {
       if (notPriority) {
-        this.queue.push(path8);
+        this.queue.push(path9);
       } else {
-        this.priorityQueue.push(path8);
+        this.priorityQueue.push(path9);
       }
     }
   }
@@ -44497,19 +44497,19 @@ function _visitPaths(ctx, paths) {
   let stop2 = false;
   let visitIndex = 0;
   for (; visitIndex < paths.length; ) {
-    const path8 = paths[visitIndex];
+    const path9 = paths[visitIndex];
     visitIndex++;
-    resync.call(path8);
-    if (path8.contexts.length === 0 || path8.contexts[path8.contexts.length - 1] !== ctx) {
-      pushContext.call(path8, ctx);
+    resync.call(path9);
+    if (path9.contexts.length === 0 || path9.contexts[path9.contexts.length - 1] !== ctx) {
+      pushContext.call(path9, ctx);
     }
-    if (path8.key === null) continue;
+    if (path9.key === null) continue;
     const {
       node
-    } = path8;
+    } = path9;
     if (visited.has(node)) continue;
     if (node) visited.add(node);
-    if (_visit(ctx, path8)) {
+    if (_visit(ctx, path9)) {
       stop2 = true;
       break;
     }
@@ -44526,8 +44526,8 @@ function _visitPaths(ctx, paths) {
   ctx.queue = null;
   return stop2;
 }
-function _visit(ctx, path8) {
-  const node = path8.node;
+function _visit(ctx, path9) {
+  const node = path9.node;
   if (!node) {
     return false;
   }
@@ -44536,32 +44536,32 @@ function _visit(ctx, path8) {
   if (denylist?.includes(node.type)) {
     return false;
   }
-  if (opts.shouldSkip?.(path8)) {
+  if (opts.shouldSkip?.(path9)) {
     return false;
   }
-  if (path8.shouldSkip) return path8.shouldStop;
-  if (_call.call(path8, opts.enter)) return path8.shouldStop;
-  if (path8.node) {
-    if (_call.call(path8, opts[node.type]?.enter)) return path8.shouldStop;
+  if (path9.shouldSkip) return path9.shouldStop;
+  if (_call.call(path9, opts.enter)) return path9.shouldStop;
+  if (path9.node) {
+    if (_call.call(path9, opts[node.type]?.enter)) return path9.shouldStop;
   }
-  path8.shouldStop = traverseNode(path8.node, opts, path8.scope, ctx.state, path8, path8.skipKeys);
-  if (path8.node) {
-    if (_call.call(path8, opts.exit)) return path8.shouldStop;
+  path9.shouldStop = traverseNode(path9.node, opts, path9.scope, ctx.state, path9, path9.skipKeys);
+  if (path9.node) {
+    if (_call.call(path9, opts.exit)) return path9.shouldStop;
   }
-  if (path8.node) {
-    _call.call(path8, opts[node.type]?.exit);
+  if (path9.node) {
+    _call.call(path9, opts[node.type]?.exit);
   }
-  return path8.shouldStop;
+  return path9.shouldStop;
 }
-function traverseNode(node, opts, scope2, state, path8, skipKeys, visitSelf) {
+function traverseNode(node, opts, scope2, state, path9, skipKeys, visitSelf) {
   const keys2 = VISITOR_KEYS$4[node.type];
   if (!keys2?.length) return false;
   const ctx = new TraversalContext(opts, state);
   if (visitSelf) {
-    if (skipKeys?.[path8.parentKey]) return false;
-    return _visitPaths(ctx, [path8]);
+    if (skipKeys?.[path9.parentKey]) return false;
+    return _visitPaths(ctx, [path9]);
   }
-  const hub = path8 == null ? node.type === "Program" || node.type === "File" ? new Hub() : void 0 : path8.hub;
+  const hub = path9 == null ? node.type === "Program" || node.type === "File" ? new Hub() : void 0 : path9.hub;
   for (const key of keys2) {
     if (skipKeys?.[key]) continue;
     const prop = node[key];
@@ -44571,7 +44571,7 @@ function traverseNode(node, opts, scope2, state, path8, skipKeys, visitSelf) {
       const paths = [];
       for (let i = 0; i < prop.length; i++) {
         const childPath = NodePath_Final.get({
-          parentPath: path8,
+          parentPath: path9,
           parent: node,
           container: prop,
           key: i,
@@ -44583,7 +44583,7 @@ function traverseNode(node, opts, scope2, state, path8, skipKeys, visitSelf) {
       if (_visitPaths(ctx, paths)) return true;
     } else {
       if (_visitPaths(ctx, [NodePath_Final.get({
-        parentPath: path8,
+        parentPath: path9,
         parent: node,
         container: node,
         key,
@@ -44605,11 +44605,11 @@ var {
   isTSTypeAssertion: isTSTypeAssertion2,
   isTypeCastExpression: isTypeCastExpression2
 } = lib_exports;
-function walkUpTransparentExprWrappers(path8) {
-  while (path8.key === "expression" && (isParenthesizedExpression2(path8.parent) || isTSAsExpression2(path8.parent) || isTSInstantiationExpression2(path8.parent) || isTSNonNullExpression2(path8.parent) || isTSSatisfiesExpression2(path8.parent) || isTSTypeAssertion2(path8.parent) || isTypeCastExpression2(path8.parent))) {
-    path8 = path8.parentPath;
+function walkUpTransparentExprWrappers(path9) {
+  while (path9.key === "expression" && (isParenthesizedExpression2(path9.parent) || isTSAsExpression2(path9.parent) || isTSInstantiationExpression2(path9.parent) || isTSNonNullExpression2(path9.parent) || isTSSatisfiesExpression2(path9.parent) || isTSTypeAssertion2(path9.parent) || isTypeCastExpression2(path9.parent))) {
+    path9 = path9.parentPath;
   }
-  return path8;
+  return path9;
 }
 var {
   isBinding: isBinding2,
@@ -44869,11 +44869,11 @@ function verify$1(visitor) {
   }
   visitor._verified = true;
 }
-function validateVisitorMethods(path8, val) {
+function validateVisitorMethods(path9, val) {
   const fns = [].concat(val);
   for (const fn of fns) {
     if (typeof fn !== "function") {
-      throw new TypeError(`Non-function found defined in ${path8} with type ${typeof fn}`);
+      throw new TypeError(`Non-function found defined in ${path9} with type ${typeof fn}`);
     }
   }
 }
@@ -44915,8 +44915,8 @@ function wrapWithStateOrWrapper(oldVisitor, state, wrapper) {
     fns = fns.map(function(fn) {
       let newFn = fn;
       if (state) {
-        newFn = function(path8) {
-          fn.call(state, path8, state);
+        newFn = function(path9) {
+          fn.call(state, path9, state);
         };
       }
       if (wrapper) {
@@ -44949,8 +44949,8 @@ function ensureCallbackArrays(obj) {
 function wrapCheck(nodeType, fn) {
   const fnKey = `is${nodeType}`;
   const validator = NodePath_virtual_types_validator[fnKey];
-  const newFn = function(path8) {
-    if (validator.call(path8)) {
+  const newFn = function(path9) {
+    if (validator.call(path9)) {
       return fn.apply(this, arguments);
     }
   };
@@ -44975,17 +44975,17 @@ function mergePair(dest, src) {
   }
 }
 var _environmentVisitor = {
-  FunctionParent(path8) {
-    if (path8.isArrowFunctionExpression()) return;
-    path8.skip();
-    if (path8.isMethod()) {
-      path8.requeueComputedKeyAndDecorators();
+  FunctionParent(path9) {
+    if (path9.isArrowFunctionExpression()) return;
+    path9.skip();
+    if (path9.isMethod()) {
+      path9.requeueComputedKeyAndDecorators();
     }
   },
-  Property(path8) {
-    if (path8.isObjectProperty()) return;
-    path8.skip();
-    path8.requeueComputedKeyAndDecorators();
+  Property(path9) {
+    if (path9.isObjectProperty()) return;
+    path9.skip();
+    path9.requeueComputedKeyAndDecorators();
   }
 };
 function environmentVisitor(visitor) {
@@ -45011,22 +45011,22 @@ var getRenameVisitor = () => renameVisitor ??= explode$1({
       node.name = state.newName;
     }
   },
-  Scope(path8, state) {
-    if (!path8.scope.bindingIdentifierEquals(state.oldName, state.binding.identifier)) {
-      path8.skip();
-      if (path8.isMethod()) {
-        path8.requeueComputedKeyAndDecorators();
+  Scope(path9, state) {
+    if (!path9.scope.bindingIdentifierEquals(state.oldName, state.binding.identifier)) {
+      path9.skip();
+      if (path9.isMethod()) {
+        path9.requeueComputedKeyAndDecorators();
       }
-      if (path8.isFunction()) {
-        const kind = path8.scope.getOwnBinding(state.oldName)?.kind;
+      if (path9.isFunction()) {
+        const kind = path9.scope.getOwnBinding(state.oldName)?.kind;
         if (kind && kind !== "param" && kind !== "local") {
-          for (const param of path8.get("params")) {
-            path8.context.maybeQueue(param);
+          for (const param of path9.get("params")) {
+            path9.context.maybeQueue(param);
           }
         }
       }
-      if (path8.isSwitchStatement()) {
-        path8.context.maybeQueue(path8.get("discriminant"));
+      if (path9.isSwitchStatement()) {
+        path9.context.maybeQueue(path9.get("discriminant"));
       }
     }
   },
@@ -45046,9 +45046,9 @@ var getRenameVisitor = () => renameVisitor ??= explode$1({
       }
     }
   },
-  "AssignmentExpression|ForXStatement|Declaration|VariableDeclarator"(path8, state) {
-    if (path8.isVariableDeclaration()) return;
-    const ids = path8.isAssignmentExpression() || path8.isForXStatement() ? getAssignmentIdentifiers$1(path8.node) : path8.getOuterBindingIdentifiers();
+  "AssignmentExpression|ForXStatement|Declaration|VariableDeclarator"(path9, state) {
+    if (path9.isVariableDeclaration()) return;
+    const ids = path9.isAssignmentExpression() || path9.isForXStatement() ? getAssignmentIdentifiers$1(path9.node) : path9.getOuterBindingIdentifiers();
     for (const name in ids) {
       if (name === state.oldName) ids[name].name = state.newName;
     }
@@ -45078,11 +45078,11 @@ var Renamer = class {
     }
     maybeExportDeclar.splitExportDeclaration();
   }
-  maybeConvertFromClassFunctionDeclaration(path8) {
-    return path8;
+  maybeConvertFromClassFunctionDeclaration(path9) {
+    return path9;
   }
-  maybeConvertFromClassFunctionExpression(path8) {
-    return path8;
+  maybeConvertFromClassFunctionExpression(path9) {
+    return path9;
   }
   rename() {
     const {
@@ -45092,9 +45092,9 @@ var Renamer = class {
     } = this;
     const {
       scope: scope2,
-      path: path8
+      path: path9
     } = binding;
-    const parentDeclar = path8.find((path9) => path9.isDeclaration() || path9.isFunctionExpression() || path9.isClassExpression());
+    const parentDeclar = path9.find((path10) => path10.isDeclaration() || path10.isFunctionExpression() || path10.isClassExpression());
     if (parentDeclar) {
       const bindingIds = parentDeclar.getOuterBindingIdentifiers();
       if (bindingIds[oldName] === binding.identifier) {
@@ -45118,25 +45118,25 @@ var Renamer = class {
     scope2.bindings[newName] = binding;
     this.binding.identifier.name = newName;
     if (parentDeclar) {
-      this.maybeConvertFromClassFunctionDeclaration(path8);
-      this.maybeConvertFromClassFunctionExpression(path8);
+      this.maybeConvertFromClassFunctionDeclaration(path9);
+      this.maybeConvertFromClassFunctionExpression(path9);
     }
   }
 };
 var {
   VISITOR_KEYS: VISITOR_KEYS$3
 } = lib_exports;
-function traverseForScope(path8, visitors2, state) {
+function traverseForScope(path9, visitors2, state) {
   const exploded = explode$1(visitors2);
   if (exploded.enter || exploded.exit) {
     throw new Error("Should not be used with enter/exit visitors.");
   }
-  _traverse(path8.parentPath, path8.parent, path8.node, path8.container, path8.key, path8.listKey, path8.hub, path8);
+  _traverse(path9.parentPath, path9.parent, path9.node, path9.container, path9.key, path9.listKey, path9.hub, path9);
   function _traverse(parentPath, parent, node, container, key, listKey, hub, inPath) {
     if (!node) {
       return;
     }
-    const path9 = inPath || NodePath_Final.get({
+    const path10 = inPath || NodePath_Final.get({
       hub,
       parentPath,
       parent,
@@ -45144,14 +45144,14 @@ function traverseForScope(path8, visitors2, state) {
       listKey,
       key
     });
-    _forceSetScope.call(path9);
+    _forceSetScope.call(path10);
     const visitor = exploded[node.type];
     if (visitor?.enter) {
       for (const visit of visitor.enter) {
-        visit.call(state, path9, state);
+        visit.call(state, path10, state);
       }
     }
-    if (path9.shouldSkip) {
+    if (path10.shouldSkip) {
       return;
     }
     const keys2 = VISITOR_KEYS$3[node.type];
@@ -45164,15 +45164,15 @@ function traverseForScope(path8, visitors2, state) {
       if (Array.isArray(prop)) {
         for (let i = 0; i < prop.length; i++) {
           const value2 = prop[i];
-          _traverse(path9, node, value2, prop, i, key2);
+          _traverse(path10, node, value2, prop, i, key2);
         }
       } else {
-        _traverse(path9, node, prop, node, key2, null);
+        _traverse(path10, node, prop, node, key2, null);
       }
     }
     if (visitor?.exit) {
       for (const visit of visitor.exit) {
-        visit.call(state, path9, state);
+        visit.call(state, path10, state);
       }
     }
   }
@@ -45185,17 +45185,17 @@ var Binding = class {
   constructor({
     identifier: identifier6,
     scope: scope2,
-    path: path8,
+    path: path9,
     kind
   }) {
     this.identifier = identifier6;
     this.scope = scope2;
-    this.path = path8;
+    this.path = path9;
     this.kind = kind;
-    if ((kind === "var" || kind === "hoisted") && isInitInLoop(path8)) {
-      this.reassign(path8);
+    if ((kind === "var" || kind === "hoisted") && isInitInLoop(path9)) {
+      this.reassign(path9);
     }
-    if (kind === "module" && !path8.isImportNamespaceSpecifier() && path8.parent.phase !== "source") {
+    if (kind === "module" && !path9.isImportNamespaceSpecifier() && path9.parent.phase !== "source") {
       this.constant = false;
     }
     this.clearValue();
@@ -45219,44 +45219,44 @@ var Binding = class {
     this.hasValue = false;
     this.value = null;
   }
-  reassign(path8) {
+  reassign(path9) {
     this.constant = false;
-    if (this.constantViolations.includes(path8)) {
+    if (this.constantViolations.includes(path9)) {
       return;
     }
-    this.constantViolations.push(path8);
+    this.constantViolations.push(path9);
   }
-  reference(path8) {
-    if (this.referencePaths.includes(path8)) {
+  reference(path9) {
+    if (this.referencePaths.includes(path9)) {
       return;
     }
     this.referenced = true;
     this.references++;
-    this.referencePaths.push(path8);
+    this.referencePaths.push(path9);
   }
   dereference() {
     this.references--;
     this.referenced = !!this.references;
   }
 };
-function redeclareBinding(binding, kind, path8) {
+function redeclareBinding(binding, kind, path9) {
   const index3 = binding.constantViolations.indexOf(binding.path);
   if (index3 !== -1) {
     binding.constantViolations.splice(index3, 1);
     binding.constant = binding.constantViolations.length === 0;
   }
-  binding.path = path8;
+  binding.path = path9;
   binding.kind = kind;
-  if ((kind === "var" || kind === "hoisted") && isInitInLoop(path8)) {
-    binding.reassign(path8);
+  if ((kind === "var" || kind === "hoisted") && isInitInLoop(path9)) {
+    binding.reassign(path9);
   }
 }
-function isInitInLoop(path8) {
-  const isFunctionDeclarationOrHasInit = !path8.isVariableDeclarator() || path8.node.init;
+function isInitInLoop(path9) {
+  const isFunctionDeclarationOrHasInit = !path9.isVariableDeclarator() || path9.node.init;
   for (let {
     parentPath,
     key
-  } = path8; parentPath; {
+  } = path9; parentPath; {
     parentPath,
     key
   } = parentPath) {
@@ -45279,11 +45279,11 @@ function clearPath() {
 function clearScope() {
   scope = /* @__PURE__ */ new WeakMap();
 }
-function getCachedPaths(path8) {
+function getCachedPaths(path9) {
   const {
     parent,
     parentPath
-  } = path8;
+  } = path9;
   return parentPath ? parentPath._store : pathsCache.get(parent);
 }
 function getOrCreateCachedPaths(node, parentPath) {
@@ -45483,141 +45483,141 @@ function resetScope(scope2) {
   scope2.bindings = /* @__PURE__ */ Object.create(null);
   scope2.globals = /* @__PURE__ */ Object.create(null);
 }
-function isAnonymousFunctionExpression(path8) {
-  return path8.isFunctionExpression() && !path8.node.id || path8.isArrowFunctionExpression();
+function isAnonymousFunctionExpression(path9) {
+  return path9.isFunctionExpression() && !path9.node.id || path9.isArrowFunctionExpression();
 }
 var collectorVisitor = {
-  ForStatement(path8) {
-    const declar = path8.get("init");
+  ForStatement(path9) {
+    const declar = path9.get("init");
     if (declar.isVar()) {
       const {
         scope: scope2
-      } = path8;
+      } = path9;
       const parentScope = scope2.getFunctionParent() || scope2.getProgramParent();
       parentScope.registerBinding("var", declar);
     }
   },
-  Declaration(path8) {
-    if (path8.isBlockScoped()) return;
-    if (path8.isImportDeclaration()) return;
-    if (path8.isExportDeclaration()) return;
-    const parent = path8.scope.getFunctionParent() || path8.scope.getProgramParent();
-    parent.registerDeclaration(path8);
+  Declaration(path9) {
+    if (path9.isBlockScoped()) return;
+    if (path9.isImportDeclaration()) return;
+    if (path9.isExportDeclaration()) return;
+    const parent = path9.scope.getFunctionParent() || path9.scope.getProgramParent();
+    parent.registerDeclaration(path9);
   },
-  ImportDeclaration(path8) {
-    const parent = path8.scope.getBlockParent();
-    parent.registerDeclaration(path8);
+  ImportDeclaration(path9) {
+    const parent = path9.scope.getBlockParent();
+    parent.registerDeclaration(path9);
   },
-  TSImportEqualsDeclaration(path8) {
-    const parent = path8.scope.getBlockParent();
-    parent.registerDeclaration(path8);
+  TSImportEqualsDeclaration(path9) {
+    const parent = path9.scope.getBlockParent();
+    parent.registerDeclaration(path9);
   },
-  ReferencedIdentifier(path8, state) {
-    if (isTSQualifiedName(path8.parent) && path8.parent.right === path8.node) {
+  ReferencedIdentifier(path9, state) {
+    if (isTSQualifiedName(path9.parent) && path9.parent.right === path9.node) {
       return;
     }
-    if (path8.parentPath.isTSImportEqualsDeclaration()) return;
-    state.references.push(path8);
+    if (path9.parentPath.isTSImportEqualsDeclaration()) return;
+    state.references.push(path9);
   },
-  ForXStatement(path8, state) {
-    const left = path8.get("left");
+  ForXStatement(path9, state) {
+    const left = path9.get("left");
     if (!left.isVariableDeclaration()) {
-      state.constantViolations.push(path8);
+      state.constantViolations.push(path9);
     } else if (left.isVar()) {
       const {
         scope: scope2
-      } = path8;
+      } = path9;
       const parentScope = scope2.getFunctionParent() || scope2.getProgramParent();
       parentScope.registerBinding("var", left);
     }
   },
   ExportDeclaration: {
-    exit(path8) {
+    exit(path9) {
       const {
         node,
         scope: scope2
-      } = path8;
+      } = path9;
       if (isExportAllDeclaration2(node)) return;
       const declar = node.declaration;
       if (isClassDeclaration3(declar) || isFunctionDeclaration2(declar)) {
         const id = declar.id;
         if (!id) return;
         const binding = scope2.getBinding(id.name);
-        binding?.reference(path8);
+        binding?.reference(path9);
       } else if (isVariableDeclaration$1(declar)) {
         for (const decl of declar.declarations) {
           for (const name of Object.keys(getBindingIdentifiers$2(decl))) {
             const binding = scope2.getBinding(name);
-            binding?.reference(path8);
+            binding?.reference(path9);
           }
         }
       }
     }
   },
-  LabeledStatement(path8) {
-    path8.scope.getBlockParent().registerDeclaration(path8);
+  LabeledStatement(path9) {
+    path9.scope.getBlockParent().registerDeclaration(path9);
   },
-  AssignmentExpression(path8, state) {
-    state.assignments.push(path8);
+  AssignmentExpression(path9, state) {
+    state.assignments.push(path9);
   },
-  UpdateExpression(path8, state) {
-    state.constantViolations.push(path8);
+  UpdateExpression(path9, state) {
+    state.constantViolations.push(path9);
   },
-  UnaryExpression(path8, state) {
-    if (path8.node.operator === "delete") {
-      state.constantViolations.push(path8);
+  UnaryExpression(path9, state) {
+    if (path9.node.operator === "delete") {
+      state.constantViolations.push(path9);
     }
   },
-  BlockScoped(path8) {
-    let scope2 = path8.scope;
-    if (scope2.path === path8) scope2 = scope2.parent;
+  BlockScoped(path9) {
+    let scope2 = path9.scope;
+    if (scope2.path === path9) scope2 = scope2.parent;
     const parent = scope2.getBlockParent();
-    parent.registerDeclaration(path8);
-    if (path8.isClassDeclaration() && path8.node.id) {
-      const id = path8.node.id;
+    parent.registerDeclaration(path9);
+    if (path9.isClassDeclaration() && path9.node.id) {
+      const id = path9.node.id;
       const name = id.name;
-      path8.scope.bindings[name] = path8.scope.parent.getBinding(name);
+      path9.scope.bindings[name] = path9.scope.parent.getBinding(name);
     }
   },
-  CatchClause(path8) {
-    path8.scope.registerBinding("let", path8);
+  CatchClause(path9) {
+    path9.scope.registerBinding("let", path9);
   },
-  Function(path8) {
-    const params = path8.get("params");
+  Function(path9) {
+    const params = path9.get("params");
     for (const param of params) {
-      path8.scope.registerBinding("param", param);
+      path9.scope.registerBinding("param", param);
     }
-    if (path8.isFunctionExpression() && path8.node.id) {
-      path8.scope.registerBinding("local", path8.get("id"), path8);
-    }
-  },
-  ClassExpression(path8) {
-    if (path8.node.id) {
-      path8.scope.registerBinding("local", path8.get("id"), path8);
+    if (path9.isFunctionExpression() && path9.node.id) {
+      path9.scope.registerBinding("local", path9.get("id"), path9);
     }
   },
-  TSTypeAnnotation(path8) {
-    path8.skip();
+  ClassExpression(path9) {
+    if (path9.node.id) {
+      path9.scope.registerBinding("local", path9.get("id"), path9);
+    }
+  },
+  TSTypeAnnotation(path9) {
+    path9.skip();
   }
 };
 var scopeVisitor;
 var uid = 0;
 var collectingBindings = 0;
-function collectBindings(path8, state) {
+function collectBindings(path9, state) {
   scopeVisitor ||= traverse3.visitors.merge([{
-    Scope(path9) {
-      resetScope(path9.scope);
+    Scope(path10) {
+      resetScope(path10.scope);
     }
   }, collectorVisitor]);
-  if (path8.type !== "Program") {
-    const typeVisitors = scopeVisitor[path8.type];
+  if (path9.type !== "Program") {
+    const typeVisitors = scopeVisitor[path9.type];
     if (typeVisitors) {
       for (const visit of typeVisitors.enter) {
-        visit.call(state, path8, state);
+        visit.call(state, path9, state);
       }
     }
   }
-  traverseForScope(path8, scopeVisitor, state);
+  traverseForScope(path9, scopeVisitor, state);
 }
 function getMovedBinding(scope2, name, id) {
   for (let s = scope2.parent; s; s = s.parent) {
@@ -45637,31 +45637,31 @@ var Scope2 = class _Scope {
   uidsSet;
   data;
   crawling;
-  constructor(path8) {
+  constructor(path9) {
     const {
       node
-    } = path8;
+    } = path9;
     const cached = scope.get(node);
-    if (cached?.path === path8) {
+    if (cached?.path === path9) {
       return cached;
     }
     scope.set(node, this);
     this.uid = uid++;
     this.block = node;
-    this.path = path8;
+    this.path = path9;
     this.labels = /* @__PURE__ */ new Map();
     this.inited = false;
   }
   static globals = [...builtin_lower_default, ...builtin_upper_default];
   static contextVariables = ["arguments", "undefined", "Infinity", "NaN"];
   get parent() {
-    let parent, path8 = this.path;
+    let parent, path9 = this.path;
     do {
-      const shouldSkip = path8.key === "key" || path8.listKey === "decorators";
-      path8 = path8.parentPath;
-      if (shouldSkip && path8.isMethod()) path8 = path8.parentPath;
-      if (path8?.isScope()) parent = path8;
-    } while (path8 && !parent);
+      const shouldSkip = path9.key === "key" || path9.listKey === "decorators";
+      path9 = path9.parentPath;
+      if (shouldSkip && path9.isMethod()) path9 = path9.parentPath;
+      if (path9?.isScope()) parent = path9;
+    } while (path9 && !parent);
     return parent?.scope;
   }
   get references() {
@@ -45777,58 +45777,58 @@ var Scope2 = class _Scope {
   getLabel(name) {
     return this.labels.get(name);
   }
-  registerLabel(path8) {
-    this.labels.set(path8.node.label.name, path8);
+  registerLabel(path9) {
+    this.labels.set(path9.node.label.name, path9);
   }
-  registerDeclaration(path8) {
-    if (path8.isLabeledStatement()) {
-      this.registerLabel(path8);
-    } else if (path8.isFunctionDeclaration()) {
-      this.registerBinding("hoisted", path8.get("id"), path8);
-    } else if (path8.isVariableDeclaration()) {
-      const declarations = path8.get("declarations");
+  registerDeclaration(path9) {
+    if (path9.isLabeledStatement()) {
+      this.registerLabel(path9);
+    } else if (path9.isFunctionDeclaration()) {
+      this.registerBinding("hoisted", path9.get("id"), path9);
+    } else if (path9.isVariableDeclaration()) {
+      const declarations = path9.get("declarations");
       const {
         kind
-      } = path8.node;
+      } = path9.node;
       for (const declar of declarations) {
         this.registerBinding(kind === "using" || kind === "await using" ? "const" : kind, declar);
       }
-    } else if (path8.isClassDeclaration()) {
-      if (path8.node.declare) return;
-      this.registerBinding("let", path8);
-    } else if (path8.isImportDeclaration()) {
-      const isTypeDeclaration = path8.node.importKind === "type" || path8.node.importKind === "typeof";
-      const specifiers = path8.get("specifiers");
+    } else if (path9.isClassDeclaration()) {
+      if (path9.node.declare) return;
+      this.registerBinding("let", path9);
+    } else if (path9.isImportDeclaration()) {
+      const isTypeDeclaration = path9.node.importKind === "type" || path9.node.importKind === "typeof";
+      const specifiers = path9.get("specifiers");
       for (const specifier of specifiers) {
         const isTypeSpecifier = isTypeDeclaration || specifier.isImportSpecifier() && (specifier.node.importKind === "type" || specifier.node.importKind === "typeof");
         this.registerBinding(isTypeSpecifier ? "unknown" : "module", specifier);
       }
-    } else if (path8.isExportDeclaration()) {
-      const declar = path8.get("declaration");
+    } else if (path9.isExportDeclaration()) {
+      const declar = path9.get("declaration");
       if (declar.isClassDeclaration() || declar.isFunctionDeclaration() || declar.isVariableDeclaration()) {
         this.registerDeclaration(declar);
       }
     } else {
-      this.registerBinding("unknown", path8);
+      this.registerBinding("unknown", path9);
     }
   }
-  registerConstantViolation(path8) {
-    const ids = path8.getAssignmentIdentifiers();
+  registerConstantViolation(path9) {
+    const ids = path9.getAssignmentIdentifiers();
     for (const name of Object.keys(ids)) {
-      this.getBinding(name)?.reassign(path8);
+      this.getBinding(name)?.reassign(path9);
     }
   }
-  registerBinding(kind, path8, bindingPath = path8) {
+  registerBinding(kind, path9, bindingPath = path9) {
     if (!kind) throw new ReferenceError("no `kind`");
-    if (path8.isVariableDeclaration()) {
-      const declarators = path8.get("declarations");
+    if (path9.isVariableDeclaration()) {
+      const declarators = path9.get("declarations");
       for (const declar of declarators) {
         this.registerBinding(kind, declar);
       }
       return;
     }
     const parent = this.getProgramParent();
-    const ids = path8.getOuterBindingIdentifiers(true);
+    const ids = path9.getOuterBindingIdentifiers(true);
     for (const name of Object.keys(ids)) {
       parent.referencesSet.add(name);
       for (const id of ids[name]) {
@@ -45965,7 +45965,7 @@ var Scope2 = class _Scope {
     }
   }
   crawl() {
-    const path8 = this.path;
+    const path9 = this.path;
     resetScope(this);
     this.data = /* @__PURE__ */ Object.create(null);
     let scope2 = this;
@@ -45984,18 +45984,18 @@ var Scope2 = class _Scope {
     this.crawling = true;
     collectingBindings++;
     try {
-      collectBindings(path8, state);
+      collectBindings(path9, state);
     } finally {
       collectingBindings--;
       this.crawling = false;
     }
-    for (const path9 of state.assignments) {
-      const ids = path9.getAssignmentIdentifiers();
+    for (const path10 of state.assignments) {
+      const ids = path10.getAssignmentIdentifiers();
       for (const name of Object.keys(ids)) {
-        if (path9.scope.getBinding(name)) continue;
+        if (path10.scope.getBinding(name)) continue;
         programParent.addGlobal(ids[name]);
       }
-      path9.scope.registerConstantViolation(path9);
+      path10.scope.registerConstantViolation(path10);
     }
     for (const ref of state.references) {
       const binding = ref.scope.getBinding(ref.node.name);
@@ -46005,19 +46005,19 @@ var Scope2 = class _Scope {
         programParent.addGlobal(ref.node);
       }
     }
-    for (const path9 of state.constantViolations) {
-      path9.scope.registerConstantViolation(path9);
+    for (const path10 of state.constantViolations) {
+      path10.scope.registerConstantViolation(path10);
     }
   }
   push(opts) {
-    let path8 = this.path;
-    if (path8.isPattern()) {
-      path8 = this.getPatternParent().path;
-    } else if (!path8.isBlockStatement() && !path8.isProgram()) {
-      path8 = this.getBlockParent().path;
+    let path9 = this.path;
+    if (path9.isPattern()) {
+      path9 = this.getPatternParent().path;
+    } else if (!path9.isBlockStatement() && !path9.isProgram()) {
+      path9 = this.getBlockParent().path;
     }
-    if (path8.isSwitchStatement()) {
-      path8 = (this.getFunctionParent() || this.getProgramParent()).path;
+    if (path9.isSwitchStatement()) {
+      path9 = (this.getFunctionParent() || this.getProgramParent()).path;
     }
     const {
       init,
@@ -46025,26 +46025,26 @@ var Scope2 = class _Scope {
       kind = "var",
       id
     } = opts;
-    const callee = walkUpTransparentExprWrappers(path8);
-    if (!init && !unique && (kind === "var" || kind === "let") && isAnonymousFunctionExpression(path8) && isCallExpression$1(callee.parent, {
+    const callee = walkUpTransparentExprWrappers(path9);
+    if (!init && !unique && (kind === "var" || kind === "let") && isAnonymousFunctionExpression(path9) && isCallExpression$1(callee.parent, {
       callee: callee.node
-    }) && callee.parent.arguments.length <= path8.node.params.length && (path8.node.params.length === 0 || !isRestElement$1(path8.node.params[path8.node.params.length - 1])) && isIdentifier$4(id)) {
-      path8.pushContainer("params", id);
-      path8.scope.registerBinding("param", path8.get("params")[path8.node.params.length - 1]);
+    }) && callee.parent.arguments.length <= path9.node.params.length && (path9.node.params.length === 0 || !isRestElement$1(path9.node.params[path9.node.params.length - 1])) && isIdentifier$4(id)) {
+      path9.pushContainer("params", id);
+      path9.scope.registerBinding("param", path9.get("params")[path9.node.params.length - 1]);
       return;
     }
-    if (path8.isLoop() || path8.isCatchClause() || path8.isFunction()) {
-      path8.ensureBlock();
-      path8 = path8.get("body");
+    if (path9.isLoop() || path9.isCatchClause() || path9.isFunction()) {
+      path9.ensureBlock();
+      path9 = path9.get("body");
     }
     const blockHoist = opts._blockHoist == null ? 2 : opts._blockHoist;
     const dataKey = `declaration:${kind}:${blockHoist}`;
-    let declarPath = !unique && path8.getData(dataKey);
+    let declarPath = !unique && path9.getData(dataKey);
     if (!declarPath) {
       const declar = variableDeclaration$1(kind, []);
       declar._blockHoist = blockHoist;
-      [declarPath] = path8.unshiftContainer("body", [declar]);
-      if (!unique) path8.setData(dataKey, declarPath);
+      [declarPath] = path9.unshiftContainer("body", [declar]);
+      if (!unique) path9.setData(dataKey, declarPath);
     }
     const declarator = variableDeclarator$1(id, init);
     const {
@@ -46053,7 +46053,7 @@ var Scope2 = class _Scope {
     const len = declarations.push(declarator);
     const {
       scope: scope2
-    } = path8;
+    } = path9;
     const registerScope = kind === "var" ? scope2.getFunctionParent() || scope2.getProgramParent() : scope2;
     registerScope.registerBinding(kind, NodePath_Final.get({
       listKey: "declarations",
@@ -46197,15 +46197,15 @@ var Scope2 = class _Scope {
       const binding = this.bindings[name];
       if (!binding) continue;
       const {
-        path: path8
+        path: path9
       } = binding;
-      if (!path8.isVariableDeclarator()) continue;
+      if (!path9.isVariableDeclarator()) continue;
       const {
         parent,
         parentPath
-      } = path8;
+      } = path9;
       if (parent.kind !== "var" || seen.has(parent)) continue;
-      seen.add(path8.parent);
+      seen.add(path9.parent);
       let firstId;
       const init = [];
       for (const decl of parent.declarations) {
@@ -46241,63 +46241,63 @@ var {
   VISITOR_KEYS: VISITOR_KEYS$2
 } = lib_exports;
 function findParent(callback) {
-  let path8 = this;
-  while (path8 = path8.parentPath) {
-    if (callback(path8)) return path8;
+  let path9 = this;
+  while (path9 = path9.parentPath) {
+    if (callback(path9)) return path9;
   }
   return null;
 }
 function find(callback) {
-  let path8 = this;
+  let path9 = this;
   do {
-    if (callback(path8)) return path8;
-  } while (path8 = path8.parentPath);
+    if (callback(path9)) return path9;
+  } while (path9 = path9.parentPath);
   return null;
 }
 function getFunctionParent() {
-  for (let path8 = this, parentPath; ({
+  for (let path9 = this, parentPath; ({
     parentPath
-  } = path8) && parentPath; path8 = parentPath) {
-    if (parentPath.isFunction() && path8.key !== "key" && path8.listKey !== "decorators") {
+  } = path9) && parentPath; path9 = parentPath) {
+    if (parentPath.isFunction() && path9.key !== "key" && path9.listKey !== "decorators") {
       return parentPath;
     }
   }
   return null;
 }
 function getStatementParent() {
-  let path8 = this;
+  let path9 = this;
   do {
-    if (!path8.parentPath || Array.isArray(path8.container) && path8.isStatement()) {
+    if (!path9.parentPath || Array.isArray(path9.container) && path9.isStatement()) {
       break;
     } else {
-      path8 = path8.parentPath;
+      path9 = path9.parentPath;
     }
-  } while (path8);
-  if (path8 && (path8.isProgram() || path8.isFile())) {
+  } while (path9);
+  if (path9 && (path9.isProgram() || path9.isFile())) {
     throw new Error("File/Program node, we can't possibly find a statement parent to this");
   }
-  return path8;
+  return path9;
 }
 function getEarliestCommonAncestorFrom(paths) {
   return this.getDeepestCommonAncestorFrom(paths, function(deepest, i, ancestries) {
     let earliest;
     const keys2 = VISITOR_KEYS$2[deepest.type];
     for (const ancestry of ancestries) {
-      const path8 = ancestry[i + 1];
+      const path9 = ancestry[i + 1];
       if (!earliest) {
-        earliest = path8;
+        earliest = path9;
         continue;
       }
-      if (path8.listKey && earliest.listKey === path8.listKey) {
-        if (path8.key < earliest.key) {
-          earliest = path8;
+      if (path9.listKey && earliest.listKey === path9.listKey) {
+        if (path9.key < earliest.key) {
+          earliest = path9;
           continue;
         }
       }
       const earliestKeyIndex = keys2.indexOf(earliest.parentKey);
-      const currentKeyIndex = keys2.indexOf(path8.parentKey);
+      const currentKeyIndex = keys2.indexOf(path9.parentKey);
       if (earliestKeyIndex > currentKeyIndex) {
-        earliest = path8;
+        earliest = path9;
       }
     }
     return earliest;
@@ -46312,11 +46312,11 @@ function getDeepestCommonAncestorFrom(paths, filter) {
   }
   let minDepth = Infinity;
   let lastCommonIndex, lastCommon;
-  const ancestries = paths.map((path8) => {
+  const ancestries = paths.map((path9) => {
     const ancestry = [];
     do {
-      ancestry.unshift(path8);
-    } while ((path8 = path8.parentPath) && path8 !== this);
+      ancestry.unshift(path9);
+    } while ((path9 = path9.parentPath) && path9 !== this);
     if (ancestry.length < minDepth) {
       minDepth = ancestry.length;
     }
@@ -46344,11 +46344,11 @@ function getDeepestCommonAncestorFrom(paths, filter) {
   }
 }
 function getAncestry() {
-  let path8 = this;
+  let path9 = this;
   const paths = [];
   do {
-    paths.push(path8);
-  } while (path8 = path8.parentPath);
+    paths.push(path9);
+  } while (path9 = path9.parentPath);
   return paths;
 }
 function isAncestor(maybeDescendant) {
@@ -46358,10 +46358,10 @@ function isDescendant(maybeAncestor) {
   return !!this.findParent((parent) => parent === maybeAncestor);
 }
 function inType(...candidateTypes) {
-  let path8 = this;
-  while (path8) {
-    if (candidateTypes.includes(path8.node.type)) return true;
-    path8 = path8.parentPath;
+  let path9 = this;
+  while (path9) {
+    if (candidateTypes.includes(path9.node.type)) return true;
+    path9 = path9.parentPath;
   }
   return false;
 }
@@ -46401,14 +46401,14 @@ function infererReference(node) {
     return numberTypeAnnotation$1();
   } else if (node.name === "arguments") ;
 }
-function getTypeAnnotationBindingConstantViolations(binding, path8, name) {
+function getTypeAnnotationBindingConstantViolations(binding, path9, name) {
   const types2 = [];
   const functionConstantViolations = [];
-  let constantViolations = getConstantViolationsBefore(binding, path8, functionConstantViolations);
-  const testType = getConditionalAnnotation(binding, path8, name);
+  let constantViolations = getConstantViolationsBefore(binding, path9, functionConstantViolations);
+  const testType = getConditionalAnnotation(binding, path9, name);
   if (testType) {
     const testConstantViolations = getConstantViolationsBefore(binding, testType.ifStatement);
-    constantViolations = constantViolations.filter((path9) => !testConstantViolations.includes(path9));
+    constantViolations = constantViolations.filter((path10) => !testConstantViolations.includes(path10));
     types2.push(testType.typeAnnotation);
   }
   if (constantViolations.length) {
@@ -46422,20 +46422,20 @@ function getTypeAnnotationBindingConstantViolations(binding, path8, name) {
   }
   return createUnionType(types2);
 }
-function getConstantViolationsBefore(binding, path8, functions) {
+function getConstantViolationsBefore(binding, path9, functions) {
   const violations = binding.constantViolations.slice();
   violations.unshift(binding.path);
   return violations.filter((violation) => {
     violation = violation.resolve();
-    const status = violation._guessExecutionStatusRelativeTo(path8);
+    const status = violation._guessExecutionStatusRelativeTo(path9);
     if (functions && status === "unknown") functions.push(violation);
     return status === "before";
   });
 }
-function inferAnnotationFromBinaryExpression(name, path8) {
-  const operator = path8.node.operator;
-  const right = path8.get("right").resolve();
-  const left = path8.get("left").resolve();
+function inferAnnotationFromBinaryExpression(name, path9) {
+  const operator = path9.node.operator;
+  const right = path9.get("right").resolve();
+  const left = path9.get("left").resolve();
   let target;
   if (left.isIdentifier({
     name
@@ -46479,11 +46479,11 @@ function inferAnnotationFromBinaryExpression(name, path8) {
   if (typeof typeValue !== "string") return;
   return createTypeAnnotationBasedOnTypeof2(typeValue);
 }
-function getParentConditionalPath(binding, path8, name) {
+function getParentConditionalPath(binding, path9, name) {
   let parentPath;
-  while (parentPath = path8.parentPath) {
+  while (parentPath = path9.parentPath) {
     if (parentPath.isIfStatement() || parentPath.isConditionalExpression()) {
-      if (path8.key === "test") {
+      if (path9.key === "test") {
         return;
       }
       return parentPath;
@@ -46491,24 +46491,24 @@ function getParentConditionalPath(binding, path8, name) {
     if (parentPath.isFunction()) {
       if (name == null || parentPath.parentPath.scope.getBinding(name) !== binding) return;
     }
-    path8 = parentPath;
+    path9 = parentPath;
   }
 }
-function getConditionalAnnotation(binding, path8, name) {
-  const ifStatement2 = getParentConditionalPath(binding, path8, name);
+function getConditionalAnnotation(binding, path9, name) {
+  const ifStatement2 = getParentConditionalPath(binding, path9, name);
   if (!ifStatement2) return;
   const test = ifStatement2.get("test");
   const paths = [test];
   const types2 = [];
   for (let i = 0; i < paths.length; i++) {
-    const path9 = paths[i];
-    if (path9.isLogicalExpression()) {
-      if (path9.node.operator === "&&") {
-        paths.push(path9.get("left"));
-        paths.push(path9.get("right"));
+    const path10 = paths[i];
+    if (path10.isLogicalExpression()) {
+      if (path10.node.operator === "&&") {
+        paths.push(path10.get("left"));
+        paths.push(path10.get("right"));
       }
-    } else if (path9.isBinaryExpression()) {
-      const type = inferAnnotationFromBinaryExpression(name, path9);
+    } else if (path10.isBinaryExpression()) {
+      const type = inferAnnotationFromBinaryExpression(name, path10);
       if (type) types2.push(type);
     }
   }
@@ -46901,22 +46901,22 @@ function remove() {
     } else {
       _replaceWith.call(outer, null);
     }
-    for (let path8 = this.parentPath; path8 !== outer.parentPath; ) {
+    for (let path9 = this.parentPath; path9 !== outer.parentPath; ) {
       const {
         parentPath
-      } = path8;
-      markRemoved(path8);
-      path8 = parentPath;
+      } = path9;
+      markRemoved(path9);
+      path9 = parentPath;
     }
   }
   markRemoved(this);
 }
-function markRemoved(path8) {
-  path8._traverseFlags |= SHOULD_SKIP | REMOVED;
-  if (path8.parent) {
-    getCachedPaths(path8)?.delete(path8.node);
+function markRemoved(path9) {
+  path9._traverseFlags |= SHOULD_SKIP | REMOVED;
+  if (path9.parent) {
+    getCachedPaths(path9)?.delete(path9.node);
   }
-  path8.node = null;
+  path9.node = null;
 }
 function _assertUnremoved() {
   if (this.removed) {
@@ -46971,18 +46971,18 @@ function _containerInsert(from, nodes) {
   this.container.splice(from, 0, ...nodes);
   for (let i = 0; i < nodes.length; i++) {
     const to = from + i;
-    const path8 = this.getSibling(to);
-    paths.push(path8);
+    const path9 = this.getSibling(to);
+    paths.push(path9);
     if (this.context?.queue) {
-      pushContext.call(path8, this.context);
+      pushContext.call(path9, this.context);
     }
   }
   const contexts = _getQueueContexts.call(this);
-  for (const path8 of paths) {
-    setScope.call(path8);
-    path8.debug("Inserted.");
+  for (const path9 of paths) {
+    setScope.call(path9);
+    path9.debug("Inserted.");
     for (const context2 of contexts) {
-      context2.maybeQueue(path8, true);
+      context2.maybeQueue(path9, true);
     }
   }
   return paths;
@@ -46994,12 +46994,12 @@ function _containerInsertAfter(nodes) {
   return _containerInsert.call(this, this.key + 1, nodes);
 }
 var last = (arr) => arr[arr.length - 1];
-function isHiddenInSequenceExpression(path8) {
+function isHiddenInSequenceExpression(path9) {
   const {
     node,
     parent,
     parentPath
-  } = walkUpTransparentExprWrappers(path8);
+  } = walkUpTransparentExprWrappers(path9);
   return isSequenceExpression2(parent) && (last(parent.expressions) !== node || isHiddenInSequenceExpression(parentPath));
 }
 function isAlmostConstantAssignment(node, scope2) {
@@ -47077,9 +47077,9 @@ function updateSiblingKeys(fromIndex, incrementBy) {
   if (!this.parent) return;
   const paths = getCachedPaths(this);
   if (!paths) return;
-  for (const [, path8] of paths) {
-    if (typeof path8.key === "number" && path8.container === this.container && path8.key >= fromIndex) {
-      path8.key += incrementBy;
+  for (const [, path9] of paths) {
+    if (typeof path9.key === "number" && path9.container === this.container && path9.key >= fromIndex) {
+      path9.key += incrementBy;
     }
   }
 }
@@ -47113,27 +47113,27 @@ function unshiftContainer(listKey, nodes) {
   _assertUnremoved.call(this);
   const verifiedNodes = _verifyNodeList.call(this, nodes);
   const container = this.node[listKey];
-  const path8 = NodePath_Final.get({
+  const path9 = NodePath_Final.get({
     parentPath: this,
     parent: this.node,
     container,
     listKey,
     key: 0
   }).setContext(this.context);
-  return _containerInsertBefore.call(path8, verifiedNodes);
+  return _containerInsertBefore.call(path9, verifiedNodes);
 }
 function pushContainer(listKey, nodes) {
   _assertUnremoved.call(this);
   const verifiedNodes = _verifyNodeList.call(this, nodes);
   const container = this.node[listKey];
-  const path8 = NodePath_Final.get({
+  const path9 = NodePath_Final.get({
     parentPath: this,
     parent: this.node,
     container,
     listKey,
     key: container.length
   }).setContext(this.context);
-  return path8.replaceWithMultiple(verifiedNodes);
+  return path9.replaceWithMultiple(verifiedNodes);
 }
 var {
   FUNCTION_TYPES: FUNCTION_TYPES2,
@@ -47281,9 +47281,9 @@ function replaceExpressionWithStatements(nodes) {
     id
   }));
   const completionRecords = callee.getCompletionRecords();
-  for (const path8 of completionRecords) {
-    if (!path8.isExpressionStatement()) continue;
-    const loop = path8.findParent((path9) => path9.isLoop());
+  for (const path9 of completionRecords) {
+    if (!path9.isExpressionStatement()) continue;
+    const loop = path9.findParent((path10) => path10.isLoop());
     if (loop) {
       let uid2 = loop.getData("expressionReplacementReturnUid");
       if (!uid2) {
@@ -47293,9 +47293,9 @@ function replaceExpressionWithStatements(nodes) {
       } else {
         uid2 = identifier$1(uid2.name);
       }
-      path8.get("expression").replaceWith(assignmentExpression$1("=", cloneNode$12(uid2), path8.node.expression));
+      path9.get("expression").replaceWith(assignmentExpression$1("=", cloneNode$12(uid2), path9.node.expression));
     } else {
-      path8.replaceWith(returnStatement$1(path8.node.expression));
+      path9.replaceWith(returnStatement$1(path9.node.expression));
     }
   }
   callee.arrowFunctionToExpression();
@@ -47376,11 +47376,11 @@ function replaceInline(nodes) {
     return this.replaceWith(nodes);
   }
 }
-function isCallee(path8) {
+function isCallee(path9) {
   const {
     node,
     parentPath
-  } = walkUpTransparentExprWrappers(path8);
+  } = walkUpTransparentExprWrappers(path9);
   return parentPath.isCallExpression({
     callee: node
   });
@@ -47401,9 +47401,9 @@ function evaluateTruthy() {
   const res = this.evaluate();
   if (res.confident) return !!res.value;
 }
-function deopt(path8, state) {
+function deopt(path9, state) {
   if (!state.confident) return;
-  state.deoptPath = path8;
+  state.deoptPath = path9;
   state.confident = false;
 }
 var Globals = /* @__PURE__ */ new Map([["undefined", void 0], ["Infinity", Infinity], ["NaN", NaN]]);
@@ -47424,10 +47424,10 @@ function isSequentialStep(child, parent) {
   } = child;
   return listKey === "declarations" && parent.isVariableDeclaration() || listKey === "body" && (parent.isBlockStatement() || parent.isProgram() || parent.isStaticBlock() || parent.isTSModuleBlock()) || listKey === "consequent" && parent.isSwitchCase() || key === "init" && parent.isForStatement() || key === "declaration" && parent.isExportNamedDeclaration() || key === "body" && parent.isLabeledStatement() && child.isVariableDeclaration();
 }
-function evaluateCached(path8, state) {
+function evaluateCached(path9, state) {
   const {
     node
-  } = path8;
+  } = path9;
   const {
     seen
   } = state;
@@ -47436,7 +47436,7 @@ function evaluateCached(path8, state) {
     if (existing.resolved) {
       return existing.value;
     } else {
-      deopt(path8, state);
+      deopt(path9, state);
       return;
     }
   } else {
@@ -47444,7 +47444,7 @@ function evaluateCached(path8, state) {
       resolved: false
     };
     seen.set(node, item);
-    const val = _evaluate(path8, state);
+    const val = _evaluate(path9, state);
     if (state.confident) {
       item.resolved = true;
       item.value = val;
@@ -47452,53 +47452,53 @@ function evaluateCached(path8, state) {
     return val;
   }
 }
-function _evaluate(path8, state) {
+function _evaluate(path9, state) {
   if (!state.confident) return;
-  if (path8.isSequenceExpression()) {
-    const exprs = path8.get("expressions");
+  if (path9.isSequenceExpression()) {
+    const exprs = path9.get("expressions");
     return evaluateCached(exprs[exprs.length - 1], state);
   }
-  if (path8.isStringLiteral() || path8.isNumericLiteral() || path8.isBooleanLiteral()) {
-    return path8.node.value;
+  if (path9.isStringLiteral() || path9.isNumericLiteral() || path9.isBooleanLiteral()) {
+    return path9.node.value;
   }
-  if (path8.isNullLiteral()) {
+  if (path9.isNullLiteral()) {
     return null;
   }
-  if (path8.isTemplateLiteral()) {
-    return evaluateQuasis(path8, path8.node.quasis, state);
+  if (path9.isTemplateLiteral()) {
+    return evaluateQuasis(path9, path9.node.quasis, state);
   }
-  if (path8.isTaggedTemplateExpression() && path8.get("tag").isMemberExpression()) {
-    const object = path8.get("tag.object");
+  if (path9.isTaggedTemplateExpression() && path9.get("tag").isMemberExpression()) {
+    const object = path9.get("tag.object");
     const {
       node: {
         name
       }
     } = object;
-    const property = path8.get("tag.property");
-    if (object.isIdentifier() && name === "String" && !path8.scope.getBinding(name) && property.isIdentifier() && property.node.name === "raw") {
-      return evaluateQuasis(path8, path8.node.quasi.quasis, state, true);
+    const property = path9.get("tag.property");
+    if (object.isIdentifier() && name === "String" && !path9.scope.getBinding(name) && property.isIdentifier() && property.node.name === "raw") {
+      return evaluateQuasis(path9, path9.node.quasi.quasis, state, true);
     }
   }
-  if (path8.isConditionalExpression()) {
-    const testResult = evaluateCached(path8.get("test"), state);
+  if (path9.isConditionalExpression()) {
+    const testResult = evaluateCached(path9.get("test"), state);
     if (!state.confident) return;
     if (testResult) {
-      return evaluateCached(path8.get("consequent"), state);
+      return evaluateCached(path9.get("consequent"), state);
     } else {
-      return evaluateCached(path8.get("alternate"), state);
+      return evaluateCached(path9.get("alternate"), state);
     }
   }
-  if (path8.isExpressionWrapper() || path8.isTSAsExpression() || path8.isTSSatisfiesExpression() || path8.isTSTypeAssertion() || path8.isTSNonNullExpression() || path8.isTSInstantiationExpression()) {
-    return evaluateCached(path8.get("expression"), state);
+  if (path9.isExpressionWrapper() || path9.isTSAsExpression() || path9.isTSSatisfiesExpression() || path9.isTSTypeAssertion() || path9.isTSNonNullExpression() || path9.isTSInstantiationExpression()) {
+    return evaluateCached(path9.get("expression"), state);
   }
-  if (path8.isMemberExpression() && !isCallee(path8)) {
-    const property = path8.get("property");
-    const object = path8.get("object");
+  if (path9.isMemberExpression() && !isCallee(path9)) {
+    const property = path9.get("property");
+    const object = path9.get("object");
     if (object.isLiteral()) {
       const value2 = object.node.value;
       const type = typeof value2;
       let key = null;
-      if (path8.node.computed) {
+      if (path9.node.computed) {
         key = evaluateCached(property, state);
         if (!state.confident) return;
       } else if (property.isIdentifier()) {
@@ -47509,14 +47509,14 @@ function _evaluate(path8, state) {
       }
     }
   }
-  if (path8.isReferencedIdentifier()) {
-    const binding = path8.scope.getBinding(path8.node.name);
+  if (path9.isReferencedIdentifier()) {
+    const binding = path9.scope.getBinding(path9.node.name);
     if (binding) {
-      if (binding.constantViolations.length > 0 || path8.node.start < binding.path.node.end) {
+      if (binding.constantViolations.length > 0 || path9.node.start < binding.path.node.end) {
         deopt(binding.path, state);
         return;
       }
-      if (binding.kind === "var" && !isVarDeclarationReachedBefore(binding.path, path8)) {
+      if (binding.kind === "var" && !isVarDeclarationReachedBefore(binding.path, path9)) {
         deopt(binding.path, state);
         return;
       }
@@ -47524,7 +47524,7 @@ function _evaluate(path8, state) {
         return binding.value;
       }
     }
-    const name = path8.node.name;
+    const name = path9.node.name;
     if (Globals.has(name)) {
       if (!binding) {
         return Globals.get(name);
@@ -47533,7 +47533,7 @@ function _evaluate(path8, state) {
       return;
     }
     if (!binding) {
-      deopt(path8, state);
+      deopt(path9, state);
       return;
     }
     const bindingPath = binding.path;
@@ -47554,19 +47554,19 @@ function _evaluate(path8, state) {
     }
     return value2;
   }
-  if (path8.isUnaryExpression({
+  if (path9.isUnaryExpression({
     prefix: true
   })) {
-    if (path8.node.operator === "void") {
+    if (path9.node.operator === "void") {
       return void 0;
     }
-    const argument = path8.get("argument");
-    if (path8.node.operator === "typeof" && (argument.isFunction() || argument.isClass())) {
+    const argument = path9.get("argument");
+    if (path9.node.operator === "typeof" && (argument.isFunction() || argument.isClass())) {
       return "function";
     }
     const arg = evaluateCached(argument, state);
     if (!state.confident) return;
-    switch (path8.node.operator) {
+    switch (path9.node.operator) {
       case "!":
         return !arg;
       case "+":
@@ -47579,9 +47579,9 @@ function _evaluate(path8, state) {
         return typeof arg;
     }
   }
-  if (path8.isArrayExpression()) {
+  if (path9.isArrayExpression()) {
     const arr = [];
-    const elems = path8.get("elements");
+    const elems = path9.get("elements");
     for (const elem of elems) {
       const elemValue = elem.evaluate();
       if (elemValue.confident) {
@@ -47593,9 +47593,9 @@ function _evaluate(path8, state) {
     }
     return arr;
   }
-  if (path8.isObjectExpression()) {
+  if (path9.isObjectExpression()) {
     const obj = {};
-    const props = path8.get("properties");
+    const props = path9.get("properties");
     for (const prop of props) {
       if (prop.isObjectMethod() || prop.isSpreadElement()) {
         deopt(prop, state);
@@ -47637,14 +47637,14 @@ function _evaluate(path8, state) {
     }
     return obj;
   }
-  if (path8.isLogicalExpression()) {
+  if (path9.isLogicalExpression()) {
     const wasConfident = state.confident;
-    const left = evaluateCached(path8.get("left"), state);
+    const left = evaluateCached(path9.get("left"), state);
     const leftConfident = state.confident;
     state.confident = wasConfident;
-    const right = evaluateCached(path8.get("right"), state);
+    const right = evaluateCached(path9.get("right"), state);
     const rightConfident = state.confident;
-    switch (path8.node.operator) {
+    switch (path9.node.operator) {
       case "||":
         state.confident = leftConfident && (!!left || rightConfident);
         if (!state.confident) return;
@@ -47659,12 +47659,12 @@ function _evaluate(path8, state) {
         return left ?? right;
     }
   }
-  if (path8.isBinaryExpression()) {
-    const left = evaluateCached(path8.get("left"), state);
+  if (path9.isBinaryExpression()) {
+    const left = evaluateCached(path9.get("left"), state);
     if (!state.confident) return;
-    const right = evaluateCached(path8.get("right"), state);
+    const right = evaluateCached(path9.get("right"), state);
     if (!state.confident) return;
-    switch (path8.node.operator) {
+    switch (path9.node.operator) {
       case "-":
         return left - right;
       case "+":
@@ -47707,17 +47707,17 @@ function _evaluate(path8, state) {
         return left >>> right;
     }
   }
-  if (path8.isCallExpression()) {
-    const callee = path8.get("callee");
+  if (path9.isCallExpression()) {
+    const callee = path9.get("callee");
     let context2;
     let func;
-    if (callee.isIdentifier() && !path8.scope.getBinding(callee.node.name) && (isValidObjectCallee(callee.node.name) || isValidIdentifierCallee(callee.node.name))) {
+    if (callee.isIdentifier() && !path9.scope.getBinding(callee.node.name) && (isValidObjectCallee(callee.node.name) || isValidIdentifierCallee(callee.node.name))) {
       func = global[callee.node.name];
     }
     if (callee.isMemberExpression()) {
       const object = callee.get("object");
       const property = callee.get("property");
-      if (object.isIdentifier() && property.isIdentifier() && isValidObjectCallee(object.node.name) && !isInvalidMethod(property.node.name) && !path8.scope.getBinding(object.node.name)) {
+      if (object.isIdentifier() && property.isIdentifier() && isValidObjectCallee(object.node.name) && !isInvalidMethod(property.node.name) && !path9.scope.getBinding(object.node.name)) {
         context2 = global[object.node.name];
         const key = property.node.name;
         if (Object.hasOwn(context2, key)) {
@@ -47733,17 +47733,17 @@ function _evaluate(path8, state) {
       }
     }
     if (func) {
-      const args = path8.get("arguments").map((arg) => evaluateCached(arg, state));
+      const args = path9.get("arguments").map((arg) => evaluateCached(arg, state));
       if (!state.confident) return;
       return func.apply(context2, args);
     }
   }
-  deopt(path8, state);
+  deopt(path9, state);
 }
-function evaluateQuasis(path8, quasis, state, raw = false) {
+function evaluateQuasis(path9, quasis, state, raw = false) {
   let str = "";
   let i = 0;
-  const exprs = path8.isTemplateLiteral() ? path8.get("expressions") : path8.get("quasi.expressions");
+  const exprs = path9.isTemplateLiteral() ? path9.get("expressions") : path9.get("quasi.expressions");
   for (const elem of quasis) {
     if (!state.confident) break;
     str += raw ? elem.value.raw : elem.value.cooked;
@@ -47849,8 +47849,8 @@ function unwrapFunctionEnvironment() {
   }
   hoistFunctionEnvironment(this);
 }
-function setType(path8, type) {
-  path8.node.type = type;
+function setType(path9, type) {
+  path9.node.type = type;
 }
 function arrowFunctionToExpression({
   allowInsertArrow = true,
@@ -47892,12 +47892,12 @@ var getSuperCallsVisitor = environmentVisitor({
     allSuperCalls.push(child);
   }
 });
-function isClassFieldPath(path8) {
-  return path8.isClassProperty() || path8.isClassPrivateProperty() || path8.isClassAccessorProperty();
+function isClassFieldPath(path9) {
+  return path9.isClassProperty() || path9.isClassPrivateProperty() || path9.isClassAccessorProperty();
 }
 var paramCaptureWrappers = /* @__PURE__ */ new WeakSet();
-function isInParamsOf(path8, fn) {
-  return path8.find((p) => p.parent === fn.node)?.listKey === "params";
+function isInParamsOf(path9, fn) {
+  return path9.find((p) => p.parent === fn.node)?.listKey === "params";
 }
 function hoistFunctionEnvironment(fnPath, noNewArrows = true, allowInsertArrow = true, allowInsertArrowWithRest = true) {
   let arrowParent;
@@ -48294,19 +48294,19 @@ function splitExportDeclaration() {
   return this;
 }
 var getRefersOuterBindingVisitor = () => explode$1({
-  "ReferencedIdentifier|BindingIdentifier"(path8, state) {
-    if (path8.node.name !== state.name) return;
+  "ReferencedIdentifier|BindingIdentifier"(path9, state) {
+    if (path9.node.name !== state.name) return;
     state.needsRename = true;
-    path8.stop();
+    path9.stop();
   },
-  Scope(path8, state) {
-    if (path8.scope.hasOwnBinding(state.name)) {
-      path8.skip();
+  Scope(path9, state) {
+    if (path9.scope.hasOwnBinding(state.name)) {
+      path9.skip();
     }
   }
 });
-function registerLocalName(path8) {
-  path8.scope.registerBinding("local", path8.get("id"), path8);
+function registerLocalName(path9) {
+  path9.scope.registerBinding("local", path9.get("id"), path9);
 }
 function ensureFunctionName(supportUnicodeId) {
   if (this.node.id) return this;
@@ -48414,21 +48414,21 @@ function canSwapBetweenExpressionAndStatement(replacement) {
   return false;
 }
 function isCompletionRecord(allowInsideFunction) {
-  let path8 = this;
+  let path9 = this;
   let first = true;
   do {
     const {
       type,
       container
-    } = path8;
-    if (!first && (path8.isFunction() || type === "StaticBlock")) {
+    } = path9;
+    if (!first && (path9.isFunction() || type === "StaticBlock")) {
       return !!allowInsideFunction;
     }
     first = false;
-    if (Array.isArray(container) && path8.key !== container.length - 1) {
+    if (Array.isArray(container) && path9.key !== container.length - 1) {
       return false;
     }
-  } while ((path8 = path8.parentPath) && !path8.isProgram() && !path8.isDoExpression());
+  } while ((path9 = path9.parentPath) && !path9.isProgram() && !path9.isDoExpression());
   return true;
 }
 function isStatementOrBlock() {
@@ -48448,37 +48448,37 @@ function referencesImport(moduleSource, importName) {
       const binding2 = object.scope.getBinding(object.node.name);
       if (binding2?.kind !== "module") return false;
       const {
-        path: path9
+        path: path10
       } = binding2;
-      if (!path9.isImportNamespaceSpecifier() || path9.parent.source.value !== moduleSource) {
+      if (!path10.isImportNamespaceSpecifier() || path10.parent.source.value !== moduleSource) {
         return false;
       }
       const {
         exportsFilter
-      } = path9.node;
+      } = path10.node;
       return !exportsFilter || isInExportsFilter(exportsFilter, importName);
     }
     return false;
   }
   const binding = this.scope.getBinding(this.node.name);
   if (binding?.kind !== "module") return false;
-  const path8 = binding.path;
-  const parent = path8.parentPath;
+  const path9 = binding.path;
+  const parent = path9.parentPath;
   if (!parent.isImportDeclaration()) return false;
   if (parent.node.source.value === moduleSource) {
     if (!importName) return true;
   } else {
     return false;
   }
-  if (path8.isImportDefaultSpecifier() && importName === "default") {
+  if (path9.isImportDefaultSpecifier() && importName === "default") {
     return true;
   }
-  if (path8.isImportNamespaceSpecifier()) {
-    return !path8.node.exportsFilter && importName === "*";
+  if (path9.isImportNamespaceSpecifier()) {
+    return !path9.node.exportsFilter && importName === "*";
   }
-  if (path8.isImportSpecifier() && (isIdentifier4(path8.node.imported, {
+  if (path9.isImportSpecifier() && (isIdentifier4(path9.node.imported, {
     name: importName
-  }) || isStringLiteral3(path8.node.imported, {
+  }) || isStringLiteral3(path9.node.imported, {
     value: importName
   }))) {
     return true;
@@ -48503,8 +48503,8 @@ function getSource() {
 function willIMaybeExecuteBefore(target) {
   return this._guessExecutionStatusRelativeTo(target) !== "after";
 }
-function getOuterFunction(path8) {
-  return path8.isProgram() ? path8 : (path8.parentPath.scope.getFunctionParent() || path8.parentPath.scope.getProgramParent()).path;
+function getOuterFunction(path9) {
+  return path9.isProgram() ? path9 : (path9.parentPath.scope.getFunctionParent() || path9.parentPath.scope.getProgramParent()).path;
 }
 function isExecutionUncertain(type, key) {
   switch (type) {
@@ -48536,8 +48536,8 @@ function isExecutionUncertain(type, key) {
 }
 function isExecutionUncertainInList(paths, maxIndex) {
   for (let i = 0; i < maxIndex; i++) {
-    const path8 = paths[i];
-    if (isExecutionUncertain(path8.parent.type, path8.parentKey)) {
+    const path9 = paths[i];
+    if (isExecutionUncertain(path9.parent.type, path9.parentKey)) {
       return true;
     }
   }
@@ -48567,10 +48567,10 @@ function _guessExecutionStatusRelativeToCached(base, target, cache3) {
     this: 0
   };
   while (!commonPath && commonIndex.this < paths.this.length) {
-    const path8 = paths.this[commonIndex.this];
-    commonIndex.target = paths.target.indexOf(path8);
+    const path9 = paths.this[commonIndex.this];
+    commonIndex.target = paths.target.indexOf(path9);
     if (commonIndex.target >= 0) {
-      commonPath = path8;
+      commonPath = path9;
     } else {
       commonIndex.this++;
     }
@@ -48608,14 +48608,14 @@ function _guessExecutionStatusRelativeToDifferentFunctionsInternal(base, target,
   if (!binding.references) return "before";
   const referencePaths = binding.referencePaths;
   let allStatus;
-  for (const path8 of referencePaths) {
-    const childOfFunction = !!path8.find((path9) => path9.node === target.node);
+  for (const path9 of referencePaths) {
+    const childOfFunction = !!path9.find((path10) => path10.node === target.node);
     if (childOfFunction) continue;
-    const outer = walkUpTransparentExprWrappers(path8);
+    const outer = walkUpTransparentExprWrappers(path9);
     if (outer.key !== "callee" || !outer.parentPath.isCallExpression()) {
       return "unknown";
     }
-    const status = _guessExecutionStatusRelativeToCached(base, path8, cache3);
+    const status = _guessExecutionStatusRelativeToCached(base, path9, cache3);
     if (allStatus && allStatus !== status) {
       return "unknown";
     } else {
@@ -48727,19 +48727,19 @@ function isConstantExpression() {
 }
 function isInStrictMode() {
   const start = this.isProgram() ? this : this.parentPath;
-  const strictParent = start.find((path8) => {
-    if (path8.isProgram({
+  const strictParent = start.find((path9) => {
+    if (path9.isProgram({
       sourceType: "module"
     })) return true;
-    if (path8.isClass()) return true;
-    if (path8.isArrowFunctionExpression() && !path8.get("body").isBlockStatement()) {
+    if (path9.isClass()) return true;
+    if (path9.isArrowFunctionExpression() && !path9.get("body").isBlockStatement()) {
       return false;
     }
     let body;
-    if (path8.isFunction()) {
-      body = path8.node.body;
-    } else if (path8.isProgram()) {
-      body = path8.node;
+    if (path9.isFunction()) {
+      body = path9.node.body;
+    } else if (path9.isProgram()) {
+      body = path9.node;
     } else {
       return false;
     }
@@ -48760,16 +48760,16 @@ var {
 } = lib_exports;
 var NORMAL_COMPLETION = 0;
 var BREAK_COMPLETION = 1;
-function NormalCompletion(path8) {
+function NormalCompletion(path9) {
   return {
     type: NORMAL_COMPLETION,
-    path: path8
+    path: path9
   };
 }
-function BreakCompletion(path8) {
+function BreakCompletion(path9) {
   return {
     type: BREAK_COMPLETION,
-    path: path8
+    path: path9
   };
 }
 function getOpposite() {
@@ -48780,9 +48780,9 @@ function getOpposite() {
   }
   return null;
 }
-function addCompletionRecords(path8, records, context2) {
-  if (path8) {
-    records.push(..._getCompletionRecords(path8, context2));
+function addCompletionRecords(path9, records, context2) {
+  if (path9) {
+    records.push(..._getCompletionRecords(path9, context2));
   }
   return records;
 }
@@ -48832,17 +48832,17 @@ function getStatementListCompletion(paths, context2) {
   if (context2.canHaveBreak) {
     let lastNormalCompletions = [];
     for (let i = 0; i < paths.length; i++) {
-      const path8 = paths[i];
+      const path9 = paths[i];
       const newContext = {
         ...context2,
         inCaseClause: false
       };
-      if (path8.isBlockStatement() && (context2.inCaseClause || context2.shouldPopulateBreak)) {
+      if (path9.isBlockStatement() && (context2.inCaseClause || context2.shouldPopulateBreak)) {
         newContext.shouldPopulateBreak = true;
       } else {
         newContext.shouldPopulateBreak = false;
       }
-      const statementCompletions = _getCompletionRecords(path8, newContext);
+      const statementCompletions = _getCompletionRecords(path9, newContext);
       if (statementCompletions.length > 0 && statementCompletions.every((c) => c.type === BREAK_COMPLETION)) {
         if (lastNormalCompletions.length > 0 && statementCompletions.every((c) => c.path.isBreakStatement({
           label: null
@@ -48892,35 +48892,35 @@ function getStatementListCompletion(paths, context2) {
   }
   return completions;
 }
-function _getCompletionRecords(path8, context2) {
+function _getCompletionRecords(path9, context2) {
   let records = [];
-  if (path8.isIfStatement()) {
-    records = addCompletionRecords(path8.get("consequent"), records, context2);
-    records = addCompletionRecords(path8.get("alternate"), records, context2);
-  } else if (path8.isDoExpression() || path8.isFor() || path8.isWhile() || path8.isLabeledStatement()) {
-    return addCompletionRecords(path8.get("body"), records, context2);
-  } else if (path8.isProgram() || path8.isBlockStatement()) {
-    return getStatementListCompletion(path8.get("body"), context2);
-  } else if (path8.isFunction()) {
-    return _getCompletionRecords(path8.get("body"), context2);
-  } else if (path8.isTryStatement()) {
-    records = addCompletionRecords(path8.get("block"), records, context2);
-    records = addCompletionRecords(path8.get("handler"), records, context2);
-  } else if (path8.isCatchClause()) {
-    return addCompletionRecords(path8.get("body"), records, context2);
-  } else if (path8.isSwitchStatement()) {
-    return completionRecordForSwitch(path8.get("cases"), records, context2);
-  } else if (path8.isSwitchCase()) {
-    return getStatementListCompletion(path8.get("consequent"), {
+  if (path9.isIfStatement()) {
+    records = addCompletionRecords(path9.get("consequent"), records, context2);
+    records = addCompletionRecords(path9.get("alternate"), records, context2);
+  } else if (path9.isDoExpression() || path9.isFor() || path9.isWhile() || path9.isLabeledStatement()) {
+    return addCompletionRecords(path9.get("body"), records, context2);
+  } else if (path9.isProgram() || path9.isBlockStatement()) {
+    return getStatementListCompletion(path9.get("body"), context2);
+  } else if (path9.isFunction()) {
+    return _getCompletionRecords(path9.get("body"), context2);
+  } else if (path9.isTryStatement()) {
+    records = addCompletionRecords(path9.get("block"), records, context2);
+    records = addCompletionRecords(path9.get("handler"), records, context2);
+  } else if (path9.isCatchClause()) {
+    return addCompletionRecords(path9.get("body"), records, context2);
+  } else if (path9.isSwitchStatement()) {
+    return completionRecordForSwitch(path9.get("cases"), records, context2);
+  } else if (path9.isSwitchCase()) {
+    return getStatementListCompletion(path9.get("consequent"), {
       canHaveBreak: true,
       shouldPopulateBreak: false,
       inCaseClause: true,
       shouldPreserveBreak: context2.shouldPreserveBreak
     });
-  } else if (path8.isBreakStatement()) {
-    records.push(BreakCompletion(path8));
+  } else if (path9.isBreakStatement()) {
+    records.push(BreakCompletion(path9));
   } else {
-    records.push(NormalCompletion(path8));
+    records.push(NormalCompletion(path9));
   }
   return records;
 }
@@ -49002,19 +49002,19 @@ function _getKey(key, context2) {
   }
 }
 function _getPattern(parts, context2) {
-  let path8 = this;
+  let path9 = this;
   for (const part of parts) {
     if (part === ".") {
-      path8 = path8.parentPath;
+      path9 = path9.parentPath;
     } else {
-      if (Array.isArray(path8)) {
-        path8 = path8[part];
+      if (Array.isArray(path9)) {
+        path9 = path9[part];
       } else {
-        path8 = path8.get(part, context2);
+        path9 = path9.get(part, context2);
       }
     }
   }
-  return path8;
+  return path9;
 }
 function getAssignmentIdentifiers2() {
   return _getAssignmentIdentifiers(this.node);
@@ -49026,8 +49026,8 @@ function getOuterBindingIdentifiers2(duplicates) {
   return _getOuterBindingIdentifiers(this.node, duplicates);
 }
 function getBindingIdentifierPaths(duplicates = false, outerOnly = false) {
-  const path8 = this;
-  const search = [path8];
+  const path9 = this;
+  const search = [path9];
   const ids = /* @__PURE__ */ Object.create(null);
   while (search.length) {
     const id = search.shift();
@@ -49180,13 +49180,13 @@ var NodePath_Final = class NodePath {
     }
     const targetNode = container[key];
     const paths = getOrCreateCachedPaths(parent, parentPath);
-    let path8 = paths.get(targetNode);
-    if (!path8) {
-      path8 = new NodePath(hub, parent);
-      if (targetNode) paths.set(targetNode, path8);
+    let path9 = paths.get(targetNode);
+    if (!path9) {
+      path9 = new NodePath(hub, parent);
+      if (targetNode) paths.set(targetNode, path9);
     }
-    setup.call(path8, parentPath, container, listKey, key);
-    return path8;
+    setup.call(path9, parentPath, container, listKey, key);
+    return path9;
   }
   getScope(scope2) {
     return this.isScope() ? new Scope2(this) : scope2;
@@ -49220,12 +49220,12 @@ var NodePath_Final = class NodePath {
   }
   getPathLocation() {
     const parts = [];
-    let path8 = this;
+    let path9 = this;
     do {
-      let key = path8.key;
-      if (path8.inList) key = `${path8.listKey}[${key}]`;
+      let key = path9.key;
+      if (path9.inList) key = `${path9.listKey}[${key}]`;
       parts.unshift(key);
-    } while (path8 = path8.parentPath);
+    } while (path9 = path9.parentPath);
     return parts.join(".");
   }
   debug(message) {
@@ -49370,29 +49370,29 @@ function stop() {
   this._traverseFlags |= SHOULD_SKIP | SHOULD_STOP;
 }
 function _forceSetScope() {
-  let path8 = this.parentPath;
-  if ((this.key === "key" || this.listKey === "decorators") && path8.isMethod() || this.key === "discriminant" && path8.isSwitchStatement()) {
-    path8 = path8.parentPath;
+  let path9 = this.parentPath;
+  if ((this.key === "key" || this.listKey === "decorators") && path9.isMethod() || this.key === "discriminant" && path9.isSwitchStatement()) {
+    path9 = path9.parentPath;
   }
   let target;
-  while (path8 && !target) {
-    target = path8.scope;
-    path8 = path8.parentPath;
+  while (path9 && !target) {
+    target = path9.scope;
+    path9 = path9.parentPath;
   }
   this.scope = this.getScope(target);
   this.scope?.init();
 }
 function setScope() {
   if (this.opts?.noScope) return;
-  let path8 = this.parentPath;
-  if ((this.key === "key" || this.listKey === "decorators") && path8.isMethod() || this.key === "discriminant" && path8.isSwitchStatement()) {
-    path8 = path8.parentPath;
+  let path9 = this.parentPath;
+  if ((this.key === "key" || this.listKey === "decorators") && path9.isMethod() || this.key === "discriminant" && path9.isSwitchStatement()) {
+    path9 = path9.parentPath;
   }
   let target;
-  while (path8 && !target) {
-    if (path8.opts?.noScope) return;
-    target = path8.scope;
-    path8 = path8.parentPath;
+  while (path9 && !target) {
+    if (path9.opts?.noScope) return;
+    target = path9.scope;
+    path9 = path9.parentPath;
   }
   this.scope = this.getScope(target);
   this.scope?.init();
@@ -49485,12 +49485,12 @@ function requeueComputedKeyAndDecorators() {
   }
 }
 function _getQueueContexts() {
-  let path8 = this;
+  let path9 = this;
   let contexts = this.contexts;
   while (!contexts.length) {
-    path8 = path8.parentPath;
-    if (!path8) break;
-    contexts = path8.contexts;
+    path9 = path9.parentPath;
+    if (!path9) break;
+    contexts = path9.contexts;
   }
   return contexts;
 }
@@ -49534,8 +49534,8 @@ traverse3.cheap = function(node, enter) {
   traverseFast3(node, enter);
   return;
 };
-traverse3.node = function(node, opts, scope2, state, path8, skipKeys) {
-  traverseNode(node, opts, scope2, state, path8, skipKeys);
+traverse3.node = function(node, opts, scope2, state, path9, skipKeys) {
+  traverseNode(node, opts, scope2, state, path9, skipKeys);
 };
 traverse3.clearNode = function(node, opts) {
   removeProperties2(node, opts);
@@ -50174,8 +50174,8 @@ codes.ERR_INVALID_PACKAGE_CONFIG = createError(
    * @param {string} [base]
    * @param {string} [message]
    */
-  (path8, base, message) => {
-    return `Invalid package config ${path8}${base ? ` while importing ${base}` : ""}${message ? `. ${message}` : ""}`;
+  (path9, base, message) => {
+    return `Invalid package config ${path9}${base ? ` while importing ${base}` : ""}${message ? `. ${message}` : ""}`;
   },
   Error
 );
@@ -50207,8 +50207,8 @@ codes.ERR_MODULE_NOT_FOUND = createError(
    * @param {string} base
    * @param {boolean} [exactUrl]
    */
-  (path8, base, exactUrl = false) => {
-    return `Cannot find ${exactUrl ? "module" : "package"} '${path8}' imported from ${base}`;
+  (path9, base, exactUrl = false) => {
+    return `Cannot find ${exactUrl ? "module" : "package"} '${path9}' imported from ${base}`;
   },
   Error
 );
@@ -50259,8 +50259,8 @@ codes.ERR_UNKNOWN_FILE_EXTENSION = createError(
    * @param {string} extension
    * @param {string} path
    */
-  (extension, path8) => {
-    return `Unknown file extension "${extension}" for ${path8}`;
+  (extension, path9) => {
+    return `Unknown file extension "${extension}" for ${path9}`;
   },
   TypeError
 );
@@ -50662,9 +50662,9 @@ Default "index" lookups for the main are deprecated for ES modules.`,
     );
   }
 }
-function tryStatSync(path8) {
+function tryStatSync(path9) {
   try {
-    return statSync(path8);
+    return statSync(path9);
   } catch {
   }
 }
@@ -52635,8 +52635,8 @@ var File3 = class {
       node._compact = true;
     });
     const added = this.path.unshiftContainer("body", nodes);
-    for (const path8 of added) {
-      if (path8.isVariableDeclaration()) this.scope.registerDeclaration(path8);
+    for (const path9 of added) {
+      if (path9.isVariableDeclaration()) this.scope.registerDeclaration(path9);
     }
     return uid2;
   }
@@ -52771,15 +52771,15 @@ function buildHelpers(body, namespace, allowlist) {
 }
 function renameConflictingBindings(nodes, declared, exportName) {
   traverse3(file$1(program3(nodes)), {
-    Program(path8) {
-      for (const name of Object.keys(path8.scope.bindings)) {
+    Program(path9) {
+      for (const name of Object.keys(path9.scope.bindings)) {
         if (name === exportName) continue;
         let newName = name;
-        while (declared.has(newName)) newName = path8.scope.generateUid(name);
-        if (newName !== name) path8.scope.rename(name, newName);
+        while (declared.has(newName)) newName = path9.scope.generateUid(name);
+        if (newName !== name) path9.scope.rename(name, newName);
         declared.add(newName);
       }
-      path8.stop();
+      path9.stop();
     }
   });
 }
@@ -55398,11 +55398,11 @@ import path7 from "node:path";
 import { fileURLToPath as fileURLToPath5 } from "node:url";
 
 // src/repomap/_plugin/js/naming.mjs
-function ownName(path8) {
-  const node = path8.node;
-  const parent = path8.parent;
+function ownName(path9) {
+  const node = path9.node;
+  const parent = path9.parent;
   if (node.id?.name) return node.id.name;
-  if ((path8.isClassMethod() || path8.isClassPrivateMethod() || path8.isObjectMethod()) && node.key) {
+  if ((path9.isClassMethod() || path9.isClassPrivateMethod() || path9.isObjectMethod()) && node.key) {
     return keyName(node.key, node.computed);
   }
   if (parent.type === "VariableDeclarator" && parent.id.type === "Identifier") return parent.id.name;
@@ -55423,11 +55423,11 @@ function keyName(key, computed) {
   if (key.type === "StringLiteral" || key.type === "NumericLiteral") return String(key.value);
   return null;
 }
-function qualifiedName(path8, line) {
-  const parts = [ownName(path8) ?? `<anonymous:${line}>`];
-  const owner = enclosingClassName(path8);
-  if (owner && (path8.isClassMethod() || path8.isClassPrivateMethod() || isClassField(path8))) parts.unshift(owner);
-  let scope2 = path8.parentPath;
+function qualifiedName(path9, line) {
+  const parts = [ownName(path9) ?? `<anonymous:${line}>`];
+  const owner = enclosingClassName(path9);
+  if (owner && (path9.isClassMethod() || path9.isClassPrivateMethod() || isClassField(path9))) parts.unshift(owner);
+  let scope2 = path9.parentPath;
   while (scope2) {
     if (scope2.isFunction()) {
       const name = scope2.getData("repomap:name");
@@ -55440,11 +55440,11 @@ function qualifiedName(path8, line) {
   }
   return parts.join(".");
 }
-function isClassField(path8) {
-  return path8.parent.type === "ClassProperty" || path8.parent.type === "ClassPrivateProperty";
+function isClassField(path9) {
+  return path9.parent.type === "ClassProperty" || path9.parent.type === "ClassPrivateProperty";
 }
-function enclosingClassName(path8) {
-  const classPath = path8.findParent((parent) => parent.isClass());
+function enclosingClassName(path9) {
+  const classPath = path9.findParent((parent) => parent.isClass());
   if (!classPath) return null;
   if (classPath.node.id?.name) return classPath.node.id.name;
   const holder = classPath.parent;
@@ -55840,8 +55840,8 @@ var Recorder = class {
     const edges = [...this.edges].map((edge) => edge.split("\0")).sort((a, b2) => a.join() < b2.join() ? -1 : 1);
     return { root: this.root, tests, functions: this.functions, edges, calls: this.callsOut };
   }
-  write(path8) {
-    writeFileSync(path8, JSON.stringify(this.output()));
+  write(path9) {
+    writeFileSync(path9, JSON.stringify(this.output()));
   }
 };
 function mergeOutputs(outputs) {
@@ -55899,11 +55899,106 @@ function vitestTestId(task, projectRoot) {
   const relative = filepath.startsWith(projectRoot + "/") ? filepath.slice(projectRoot.length + 1) : filepath;
   return [relative, ...names2].join("::");
 }
+
+// src/repomap/_plugin/js/jest.mjs
+import { randomUUID } from "node:crypto";
+import { createRequire as createRequire2 } from "node:module";
+import path8 from "node:path";
+var ROOT_DESCRIBE_BLOCK_NAME = "ROOT_DESCRIBE_BLOCK";
+function jestTestId(test, testPath, projectRoot) {
+  const names2 = [test.name];
+  for (let block = test.parent; block && block.name !== ROOT_DESCRIBE_BLOCK_NAME; block = block.parent) {
+    names2.unshift(block.name);
+  }
+  const relative = testPath.startsWith(projectRoot + path8.sep) ? testPath.slice(projectRoot.length + 1) : testPath;
+  return [relative.split(path8.sep).join("/"), ...names2].join("::");
+}
+function inlineMap(code2) {
+  const match = /\n\/\/# sourceMappingURL=data:application\/json;(?:charset=utf-8;)?base64,([A-Za-z0-9+/=]+)\s*$/.exec(code2);
+  if (!match) return { code: code2, map: null };
+  return { code: code2.slice(0, match.index), map: JSON.parse(Buffer.from(match[1], "base64").toString("utf8")) };
+}
+function loadTransformer(modulePath, options) {
+  const loaded = createRequire2(import.meta.url)(modulePath);
+  const exported = loaded.default ?? loaded;
+  return typeof exported.createTransformer === "function" ? exported.createTransformer(options) : exported;
+}
+function createRecordingTransformer({ original, originalOptions = {}, packageRoot }) {
+  const inner = loadTransformer(original, originalOptions);
+  const root = path8.resolve(packageRoot) + path8.sep;
+  const normalise = (result) => {
+    if (typeof result === "string") return inlineMap(result);
+    if (result.map) return { code: result.code, map: typeof result.map === "string" ? JSON.parse(result.map) : result.map };
+    return inlineMap(result.code);
+  };
+  const rewrite = (compiled, sourcePath) => {
+    if (!path8.resolve(sourcePath).startsWith(root) || sourcePath.includes(`${path8.sep}node_modules${path8.sep}`)) {
+      return compiled;
+    }
+    const { code: code2, map } = normalise(compiled);
+    const rewritten = instrument(code2, { filename: sourcePath, map, packageRoot });
+    return rewritten ? { code: rewritten.code, map: rewritten.map } : compiled;
+  };
+  const transformer = {
+    canInstrument: false,
+    process(sourceText, sourcePath, options) {
+      return rewrite(inner.process(sourceText, sourcePath, options), sourcePath);
+    }
+  };
+  if (inner.processAsync) {
+    transformer.processAsync = async (sourceText, sourcePath, options) => rewrite(await inner.processAsync(sourceText, sourcePath, options), sourcePath);
+  }
+  return transformer;
+}
+function recordingEnvironment(Base) {
+  return class RepomapEnvironment extends Base {
+    constructor(config, context2) {
+      super(config, context2);
+      this.testPath = context2.testPath;
+      this.recorder = new Recorder(path8.basename(process.env.REPOMAP_ROOT ?? ""));
+      this.global[GLOBAL] = this.recorder;
+      this.failed = false;
+    }
+    async handleTestEvent(event, state) {
+      if (super.handleTestEvent) await super.handleTestEvent(event, state);
+      const recorder = this.recorder;
+      const projectRoot = process.env.REPOMAP_PROJECT ?? "";
+      switch (event.name) {
+        case "test_start":
+          recorder.beginTest(jestTestId(event.test, this.testPath, projectRoot));
+          break;
+        case "test_fn_start":
+          recorder.markPhase("call");
+          break;
+        case "test_fn_success":
+        case "test_fn_failure":
+          recorder.markPhase("teardown");
+          break;
+        case "test_done":
+          recorder.endTest(event.test.errors.length ? "fail" : "pass");
+          break;
+        case "test_skip":
+        case "test_todo":
+          break;
+        case "run_finish":
+          recorder.shareOutsideLines();
+          break;
+      }
+    }
+    async teardown() {
+      if (process.env.REPOMAP_PIECES) this.recorder.write(path8.join(process.env.REPOMAP_PIECES, `${randomUUID()}.json`));
+      await super.teardown();
+    }
+  };
+}
 export {
   GLOBAL,
   Recorder,
+  createRecordingTransformer,
   instrument,
+  jestTestId,
   mergeOutputs,
+  recordingEnvironment,
   repomapPlugin,
   vitestTestId
 };
