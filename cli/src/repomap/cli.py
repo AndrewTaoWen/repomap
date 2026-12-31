@@ -1696,7 +1696,7 @@ def main():
     r.add_argument("--package", default=None, help="the folder with your code, e.g. src/mypkg (default: the "
                    "package your tests import)")
     r.add_argument("--language", choices=sorted(lang.ADAPTERS), default=None,
-                   help="the language the tests are in (default: javascript for a Vitest, Jest or node:test project with package.json "
+                   help="the language the tests are in (default: javascript for a Vitest, Jest, Mocha or node:test project with package.json "
                         "and no Python project files, else python)")
     r.add_argument("--tests", nargs="+", default=None, metavar="PATH",
                    help="test folders, files or node ids to run (default: tests/ if there is one, else what pytest finds)")

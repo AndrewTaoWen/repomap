@@ -25,35 +25,53 @@ function inlineMap(code) {
   return { code: code.slice(0, match.index), map: JSON.parse(Buffer.from(match[1], "base64").toString("utf8")) };
 }
 
+/** A function that rewrites a package file's compiled code (with any inline source map) for the recorder, or
+ *  returns null for files outside the package at 'root' and code the rewriter leaves alone. */
+function rewriterFor(root) {
+  const packageRoot = path.resolve(root);
+  return (source, filename) => {
+    if (!filename.startsWith(packageRoot + path.sep) || filename.includes(`${path.sep}node_modules${path.sep}`)) {
+      return null;
+    }
+    const { code, map } = inlineMap(source);
+    const rewritten = instrument(code, { filename, map, packageRoot });
+    if (!rewritten) return null;
+    const inline = Buffer.from(JSON.stringify(rewritten.map)).toString("base64");
+    return `${rewritten.code}\n//# sourceMappingURL=data:application/json;base64,${inline}`;
+  };
+}
+
 /** A load hook for module.registerHooks: load the module the usual way (through the project's loader, such as
  *  tsx), then rewrite it if it is a file of the package at 'root'. */
 export function loadHook(root) {
-  const packageRoot = path.resolve(root);
+  const rewrite = rewriterFor(root);
   return (url, context, nextLoad) => {
     const loaded = nextLoad(url, context);
     if (!url.startsWith("file:") || loaded.source == null || !["module", "commonjs"].includes(loaded.format)) {
       return loaded;
     }
-    const filename = fileURLToPath(url);
-    if (!filename.startsWith(packageRoot + path.sep) || filename.includes(`${path.sep}node_modules${path.sep}`)) {
-      return loaded;
-    }
-
-    const { code, map } = inlineMap(String(loaded.source));
-    const rewritten = instrument(code, { filename, map, packageRoot });
-    if (!rewritten) return loaded;
-    const inline = Buffer.from(JSON.stringify(rewritten.map)).toString("base64");
-    return { ...loaded, source: `${rewritten.code}\n//# sourceMappingURL=data:application/json;base64,${inline}` };
+    const rewritten = rewrite(String(loaded.source), fileURLToPath(url));
+    return rewritten ? { ...loaded, source: rewritten } : loaded;
   };
 }
 
-/** Rewrite package files in this process from now on. The hook runs in the loading thread, before hooks registered
- *  earlier (the project's loader, given first with '--import'), so it gets their output. Needs Node 22.15 or later. */
+/** Rewrite package files in this process from now on, however they load:
+ *
+ *  - imports go through a load hook, which runs before hooks registered earlier (the project's loader, given first
+ *    with '--import'), so it gets their output. Needs Node 22.15 or later.
+ *  - require() can skip load hooks: tsx compiles a required .ts file in its own require handler (Mocha requires
+ *    test files). Every CommonJS module still passes through Module.prototype._compile, so that is wrapped too. */
 export function registerLoadHook(root) {
   if (typeof module.registerHooks !== "function") {
     throw new Error(`repomap needs Node 22.15 or later to record node:test or Mocha tests (this is ${process.version}).`);
   }
   module.registerHooks({ load: loadHook(root) });
+
+  const rewrite = rewriterFor(root);
+  const compile = module.Module.prototype._compile;
+  module.Module.prototype._compile = function (content, filename, ...rest) {
+    return compile.call(this, rewrite(String(content), filename) ?? content, filename, ...rest);
+  };
 }
 
 // ---------- the recorder in each test file's process ----------
