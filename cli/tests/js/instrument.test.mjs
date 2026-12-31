@@ -189,3 +189,33 @@ test("tsc's re-export getters aren't recorded as calls", async () => {
   const rewritten = instrument(code, { filename, packageRoot: PACKAGE });
   assert.doesNotMatch(rewritten.code, /\.call\(/);
 });
+
+test("React hook callbacks and memo components are named, however the compiler spells the hook", async () => {
+  // 'CartPage.useEffect' reads better than 'CartPage.<anonymous:14>', and must be the same whether the runner leaves
+  // 'useEffect', Vitest writes '__vi_import_0__.useEffect' or ts-jest writes '(0, react_1.useEffect)'
+  const [mod, recorder] = await load([
+    "const React = { useEffect: (f: any) => f(), useMemo: (f: any) => f(), memo: (f: any) => f };", // 1
+    "const useEffect = React.useEffect;",                                     // 2
+    "export function Page() {",                                               // 3
+    "  useEffect(() => 1);",                                                  // 4
+    "  const total = React.useMemo(() => 2);",                                // 5
+    "  (0, React.useEffect)(() => 3);",                                       // 6
+    "  return total;",                                                        // 7
+    "}",                                                                      // 8
+    "export const Row = React.memo((props: any) => props.label);",           // 9
+    "export function Once() { React.useMemo(() => 4); }",                    // 10
+  ].join("\n"));
+
+  recorder.beginTest("t::hooks");
+  mod.Page();
+  mod.Row({ label: "a" });
+  mod.Once();
+  recorder.endTest("pass");
+
+  // two useEffect callbacks in one component are told apart by line; a single useMemo needs no line (the stand-in
+  // hooks of line 1 are left out: they are named after their own properties)
+  const stubs = new Set(["pkg/mod.ts:useEffect", "pkg/mod.ts:useMemo", "pkg/mod.ts:memo"]);
+  assert.deepEqual(keysCalled(recorder, "t::hooks").filter(key => !stubs.has(key)), [
+    "pkg/mod.ts:Page", "pkg/mod.ts:Page.useEffect:4", "pkg/mod.ts:Page.useMemo", "pkg/mod.ts:Page.useEffect:6",
+    "pkg/mod.ts:Row", "pkg/mod.ts:Once", "pkg/mod.ts:Once.useMemo"]);
+});

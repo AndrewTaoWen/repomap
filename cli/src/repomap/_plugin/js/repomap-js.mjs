@@ -55398,7 +55398,7 @@ import path7 from "node:path";
 import { fileURLToPath as fileURLToPath5 } from "node:url";
 
 // src/repomap/_plugin/js/naming.mjs
-function ownName(path12) {
+function ownName(path12, line) {
   const node = path12.node;
   const parent = path12.parent;
   if (node.id?.name) return node.id.name;
@@ -55418,6 +55418,49 @@ function ownName(path12) {
     if (target.type === "MemberExpression" && !target.computed) return target.property.name;
   }
   if (parent.type === "ExportDefaultDeclaration") return "default";
+  if (parent.type === "CallExpression" && parent.arguments[0] === node) {
+    const callee = calleeName(parent.callee);
+    if (isHookName(callee)) return hookCallbackName(path12, callee, line);
+    if (WRAPPERS.has(callee)) return wrappedComponentName(path12.parentPath);
+  }
+  return null;
+}
+var WRAPPERS = /* @__PURE__ */ new Set(["memo", "forwardRef"]);
+function isHookName(name) {
+  return typeof name === "string" && /^use[A-Z0-9]/.test(name);
+}
+function calleeName(callee) {
+  if (callee.type === "SequenceExpression") callee = callee.expressions.at(-1);
+  if (callee.type === "Identifier") return callee.name;
+  if (callee.type === "MemberExpression" && !callee.computed && callee.property.type === "Identifier") {
+    return callee.property.name;
+  }
+  return null;
+}
+function hookCallbackName(path12, hook, line) {
+  const around = path12.parentPath.getFunctionParent();
+  if (!around) return hook;
+  let callbacks = 0;
+  around.traverse({
+    Function(inner) {
+      inner.skip();
+    },
+    CallExpression(call) {
+      const first = call.node.arguments[0];
+      if (calleeName(call.node.callee) === hook && first && /Function/.test(first.type)) callbacks += 1;
+    }
+  });
+  if (callbacks < 2) return hook;
+  return `${hook}:${line}`;
+}
+function wrappedComponentName(callPath) {
+  let outer = callPath;
+  while (outer.parent.type === "CallExpression" && outer.parent.arguments[0] === outer.node && WRAPPERS.has(calleeName(outer.parent.callee))) {
+    outer = outer.parentPath;
+  }
+  const holder = outer.parent;
+  if (holder.type === "VariableDeclarator" && holder.id.type === "Identifier") return holder.id.name;
+  if (holder.type === "ExportDefaultDeclaration") return "default";
   return null;
 }
 function keyName(key, computed) {
@@ -55427,7 +55470,7 @@ function keyName(key, computed) {
   return null;
 }
 function qualifiedName(path12, line) {
-  const parts = [ownName(path12) ?? `<anonymous:${line}>`];
+  const parts = [ownName(path12, line) ?? `<anonymous:${line}>`];
   const owner = enclosingClassName(path12);
   if (owner && (path12.isClassMethod() || path12.isClassPrivateMethod() || isClassField(path12))) parts.unshift(owner);
   let scope2 = path12.parentPath;
@@ -55626,16 +55669,89 @@ var INSPECT_OPTIONS = {
 };
 function typeName(value2) {
   if (value2 === null) return "null";
+  if (isReactElement(value2)) return "ReactElement";
   const kind = typeof value2;
   if (kind !== "object" && kind !== "function") return kind;
   if (kind === "function") return "function";
   const constructor = Object.getPrototypeOf(value2)?.constructor;
   return constructor && typeof constructor.name === "string" && constructor.name ? constructor.name : "Object";
 }
+var ELEMENT_TAGS = /* @__PURE__ */ new Set(["react.element", "react.transitional.element"]);
+var PROP_LENGTH = 40;
+function isReactElement(value2) {
+  return value2 !== null && typeof value2 === "object" && typeof value2.$$typeof === "symbol" && ELEMENT_TAGS.has(value2.$$typeof.description);
+}
+function componentName(type) {
+  if (typeof type === "string") return type;
+  if (typeof type === "function") return type.displayName || type.name || "Anonymous";
+  if (type && typeof type === "object") {
+    if (type.displayName) return type.displayName;
+    if (type.type) return componentName(type.type);
+    if (type.render) return componentName(type.render);
+  }
+  if (typeof type === "symbol") return type.description === "react.fragment" ? "" : String(type.description);
+  return "Anonymous";
+}
+function functionText(fn) {
+  if (fn._isMockFunction || fn.mock?.calls) return "\u0192 mock";
+  return fn.name ? `\u0192 ${fn.name}` : "\u0192";
+}
+function propText(value2) {
+  if (typeof value2 === "string") return JSON.stringify(value2);
+  if (typeof value2 === "function") return `{${functionText(value2)}}`;
+  if (isReactElement(value2)) return `{${elementText(value2, 1)}}`;
+  let text;
+  try {
+    text = inspect3(readable(value2), { ...INSPECT_OPTIONS, depth: 1 });
+  } catch {
+    text = "\u2026";
+  }
+  if (text.length > PROP_LENGTH) text = text.slice(0, PROP_LENGTH - 1) + "\u2026";
+  return `{${text}}`;
+}
+function elementText(element, depth2 = 0) {
+  const name = componentName(element.type);
+  const props = element.props ?? {};
+  const attributes = Object.entries(props).filter(([key]) => key !== "children").map(([key, value2]) => value2 === true ? key : `${key}=${propText(value2)}`);
+  if (element.key !== null && element.key !== void 0) attributes.unshift(`key=${JSON.stringify(String(element.key))}`);
+  const open = [name, ...attributes].join(" ");
+  const children = props.children;
+  if (children === void 0 || children === null || children === false) return `<${open} />`;
+  if (typeof children === "string" || typeof children === "number") {
+    return `<${open}>${String(children).slice(0, PROP_LENGTH)}</${name}>`;
+  }
+  if (depth2 === 0 && isReactElement(children)) return `<${open}>${elementText(children, 1)}</${name}>`;
+  return `<${open}>\u2026</${name}>`;
+}
+function readable(value2, depth2 = 0, seen = /* @__PURE__ */ new WeakMap()) {
+  if (typeof value2 === "function") return printsAs(functionText(value2));
+  if (value2 === null || typeof value2 !== "object") return value2;
+  if (isReactElement(value2)) return printsAs(elementText(value2));
+  if (depth2 > 3) return value2;
+  if (seen.has(value2)) return seen.get(value2);
+  const prototype = Object.getPrototypeOf(value2);
+  if (Array.isArray(value2)) {
+    const copy2 = [];
+    seen.set(value2, copy2);
+    value2.forEach((item, index3) => copy2.push(index3 <= 20 ? readable(item, depth2 + 1, seen) : item));
+    return copy2;
+  }
+  if (prototype !== Object.prototype && prototype !== null) return value2;
+  const copy = {};
+  seen.set(value2, copy);
+  for (const key of Object.keys(value2).slice(0, 30)) {
+    const descriptor = Object.getOwnPropertyDescriptor(value2, key);
+    copy[key] = descriptor && "value" in descriptor ? readable(descriptor.value, depth2 + 1, seen) : value2[key];
+  }
+  return copy;
+}
+function printsAs(text) {
+  return { [inspect3.custom]: () => text };
+}
 function short(value2) {
   let text;
   try {
-    text = typeof value2 === "string" ? JSON.stringify(value2) : inspect3(value2, INSPECT_OPTIONS);
+    text = typeof value2 === "string" ? JSON.stringify(value2) : inspect3(readable(value2), INSPECT_OPTIONS);
   } catch (error) {
     text = `<repr failed: ${error?.name ?? "Error"}>`;
   }

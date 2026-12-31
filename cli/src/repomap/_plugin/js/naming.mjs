@@ -9,10 +9,14 @@
 //   export default function () {}    default
 //   function outer() { function inner() {} }   outer.inner
 //   __name(() => ..., "bulkDiscount") bulkDiscount  (esbuild's 'keepNames' output, as tsx compiles it)
+//   useEffect(() => ...)             useEffect     (a React hook's callback, inside its component: CartPage.useEffect;
+//                                                   with two of the same hook in one function, useEffect:14 by line)
+//   const Row = memo((props) => ...) Row           (also forwardRef, and memo(forwardRef(...)))
 //   anything without a name          <anonymous:42>, by the line it starts on in the original file
 
-/** The name a function's own syntax gives it, or null for a nameless one. 'path' is the function's Babel path. */
-export function ownName(path) {
+/** The name a function's own syntax gives it, or null for a nameless one. 'path' is the function's Babel path and
+ *  'line' the line it starts on in the original file. */
+export function ownName(path, line) {
   const node = path.node;
   const parent = path.parent;
 
@@ -43,6 +47,64 @@ export function ownName(path) {
   }
   if (parent.type === "ExportDefaultDeclaration") return "default";
 
+  // React: a hook's callback is named after the hook, and a component wrapped in memo or forwardRef after its variable
+  if (parent.type === "CallExpression" && parent.arguments[0] === node) {
+    const callee = calleeName(parent.callee);
+    if (isHookName(callee)) return hookCallbackName(path, callee, line);
+    if (WRAPPERS.has(callee)) return wrappedComponentName(path.parentPath);
+  }
+
+  return null;
+}
+
+/** React's wrappers whose first argument is the component itself. */
+export const WRAPPERS = new Set(["memo", "forwardRef"]);
+
+/** 'useEffect', 'useMemo', 'useCartTotals': React's rule for hook names. */
+export function isHookName(name) {
+  return typeof name === "string" && /^use[A-Z0-9]/.test(name);
+}
+
+/** The name a call's callee goes by, as compilers leave it: 'useEffect', 'React.useEffect', Vitest's
+ *  '__vi_import_0__.useEffect' and ts-jest's '(0, react_1.useEffect)' all give 'useEffect'. */
+export function calleeName(callee) {
+  if (callee.type === "SequenceExpression") callee = callee.expressions.at(-1);
+  if (callee.type === "Identifier") return callee.name;
+  if (callee.type === "MemberExpression" && !callee.computed && callee.property.type === "Identifier") {
+    return callee.property.name;
+  }
+  return null;
+}
+
+/** 'useEffect', or 'useEffect:14' when the function around it calls the same hook with a callback more than once. */
+function hookCallbackName(path, hook, line) {
+  const around = path.parentPath.getFunctionParent();
+  if (!around) return hook;
+
+  let callbacks = 0;
+  around.traverse({
+    Function(inner) {
+      inner.skip();  // hooks are only called at a component's top level, never inside its nested functions
+    },
+    CallExpression(call) {
+      const first = call.node.arguments[0];
+      if (calleeName(call.node.callee) === hook && first && /Function/.test(first.type)) callbacks += 1;
+    },
+  });
+  if (callbacks < 2) return hook;
+  return `${hook}:${line}`;
+}
+
+/** The variable a 'memo(...)' or 'forwardRef(...)' call is stored in, looking through 'memo(forwardRef(...))'. */
+function wrappedComponentName(callPath) {
+  let outer = callPath;
+  while (outer.parent.type === "CallExpression" && outer.parent.arguments[0] === outer.node &&
+         WRAPPERS.has(calleeName(outer.parent.callee))) {
+    outer = outer.parentPath;
+  }
+  const holder = outer.parent;
+  if (holder.type === "VariableDeclarator" && holder.id.type === "Identifier") return holder.id.name;
+  if (holder.type === "ExportDefaultDeclaration") return "default";
   return null;
 }
 
@@ -56,7 +118,7 @@ function keyName(key, computed) {
 /** The full qualified name of a function: the names of the functions and classes around it, then its own. 'line'
  *  is where it starts in the original source, used for nameless functions. */
 export function qualifiedName(path, line) {
-  const parts = [ownName(path) ?? `<anonymous:${line}>`];
+  const parts = [ownName(path, line) ?? `<anonymous:${line}>`];
 
   // methods and class-field arrows belong to their class
   const owner = enclosingClassName(path);

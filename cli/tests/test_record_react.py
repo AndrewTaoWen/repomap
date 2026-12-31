@@ -1,6 +1,6 @@
 """'repomap record' on a React project (examples/shopkit-react: Vitest, React Testing Library, jsdom). This first
 check is about plain calls: JSX compiles to function calls, so the recorder already sees each component as a function.
-Renders, steps and readable names come in the next PRs of the React stack."""
+Renders and steps come in the next PRs of the React stack."""
 import json, os, shutil, subprocess, sys
 
 import pytest
@@ -59,3 +59,17 @@ def test_handlers_run_by_a_click_are_recorded(recorded):
     apply_code = next(row for row in rows if row[3] == "shop-ui/CartPage.tsx:CartPage.applyCode")
     assert apply_code[4]["text"]["repr"] == '"SAVE10"'
     assert apply_code[5]["repr"] == "true"
+
+
+def test_values_read_like_jsx(recorded):
+    """CartPage returns '<main>…</main>' rather than React's internal object, and the test's mock store shows as
+    'ƒ mock' rather than pages of mock bookkeeping."""
+    rows = calls_of(recorded)["tests/CartPage.test.tsx::Cart::shows the items and the total"]["rows"]
+    page = next(row for row in rows if row[3] == "shop-ui/CartPage.tsx:CartPage")
+    assert page[5] == {"type": "ReactElement", "repr": "<main>…</main>"}
+    assert page[4]["store"]["repr"] == "{ save: ƒ mock }"
+
+    # destructured props are recorded by each name; 'remove' is an arrow passed to useCallback, so it has no name
+    row = next(row for row in rows if row[3] == "shop-ui/LineItem.tsx:LineItem")
+    assert row[4]["item"]["repr"] == "{ sku: 'A1', name: 'Mug', price: 12, qty: 2 }"
+    assert row[4]["onRemove"] == {"type": "function", "repr": "ƒ"}
