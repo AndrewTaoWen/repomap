@@ -102,7 +102,7 @@ function readable(value, depth = 0, seen = new WeakMap()) {
     value.forEach((item, index) => copy.push(index <= 20 ? readable(item, depth + 1, seen) : item));
     return copy;
   }
-  if (prototype !== Object.prototype && prototype !== null) return value;  // class instances print as they are
+  if (!isPlainPrototype(prototype)) return value;  // class instances print as they are
   const copy = {};
   seen.set(value, copy);
   for (const key of Object.keys(value).slice(0, 30)) {
@@ -110,6 +110,12 @@ function readable(value, depth = 0, seen = new WeakMap()) {
     copy[key] = descriptor && "value" in descriptor ? readable(descriptor.value, depth + 1, seen) : value[key];
   }
   return copy;
+}
+
+/** True for '{...}' objects, also ones made in another realm: Jest runs each test file in its own context, whose
+ *  'Object.prototype' is not this one. */
+function isPlainPrototype(prototype) {
+  return prototype === null || (Object.getPrototypeOf(prototype) === null && prototype.constructor?.name === "Object");
 }
 
 /** An object that 'inspect' prints as the given text, with no quotes. */

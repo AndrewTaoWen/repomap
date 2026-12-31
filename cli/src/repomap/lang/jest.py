@@ -109,6 +109,15 @@ def write_files(project, package, memory):
             f"  jestGlobal{step.title()}();\n{call_own}"
             "}\n")
 
+    # Testing Library actions as steps: loaded through Jest's own require, so they are the test's copies
+    (folder / "steps.cjs").write_text(
+        "// Written by 'repomap record': hands Testing Library to the recorder, which makes its actions step rows.\n"
+        "const load = name => { try { return require(name); } catch { return null; } };\n"
+        "const userEvent = load('@testing-library/user-event');\n"
+        "const react = load('@testing-library/react');\n"
+        "globalThis.__repomapRecordUserActions?.({ userEvent: userEvent?.default ?? userEvent?.userEvent,\n"
+        "                                          fireEvent: react?.fireEvent });\n")
+
     (folder / "jest.config.mjs").write_text(f"""// Written by 'repomap record'. Loads the project's own Jest config and adds repomap's recorder.
 import path from "node:path";
 {own_config(project)}
@@ -126,6 +135,7 @@ export default {{
   cache: false,
   transform: {json.dumps(transform)},
   testEnvironment: {json.dumps(str(folder / "environment.mjs"))},
+  setupFilesAfterEnv: [...(resolved.setupFilesAfterEnv ?? []), {json.dumps(str(folder / "steps.cjs"))}],
   globalSetup: {json.dumps(str(folder / "global-setup.mjs"))},
   globalTeardown: {json.dumps(str(folder / "global-teardown.mjs"))},
 }};

@@ -55736,7 +55736,7 @@ function readable(value2, depth2 = 0, seen = /* @__PURE__ */ new WeakMap()) {
     value2.forEach((item, index3) => copy2.push(index3 <= 20 ? readable(item, depth2 + 1, seen) : item));
     return copy2;
   }
-  if (prototype !== Object.prototype && prototype !== null) return value2;
+  if (!isPlainPrototype(prototype)) return value2;
   const copy = {};
   seen.set(value2, copy);
   for (const key of Object.keys(value2).slice(0, 30)) {
@@ -55744,6 +55744,9 @@ function readable(value2, depth2 = 0, seen = /* @__PURE__ */ new WeakMap()) {
     copy[key] = descriptor && "value" in descriptor ? readable(descriptor.value, depth2 + 1, seen) : value2[key];
   }
   return copy;
+}
+function isPlainPrototype(prototype) {
+  return prototype === null || Object.getPrototypeOf(prototype) === null && prototype.constructor?.name === "Object";
 }
 function printsAs(text) {
   return { [inspect3.custom]: () => text };
@@ -56155,259 +56158,6 @@ import { randomUUID } from "node:crypto";
 import { mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync as writeFileSync2 } from "node:fs";
 import { createRequire as createRequire2 } from "node:module";
 import path8 from "node:path";
-var ROOT_DESCRIBE_BLOCK_NAME = "ROOT_DESCRIBE_BLOCK";
-function jestTestId(test, testPath, projectRoot) {
-  const names2 = [test.name];
-  for (let block = test.parent; block && block.name !== ROOT_DESCRIBE_BLOCK_NAME; block = block.parent) {
-    names2.unshift(block.name);
-  }
-  const relative = testPath.startsWith(projectRoot + path8.sep) ? testPath.slice(projectRoot.length + 1) : testPath;
-  return [relative.split(path8.sep).join("/"), ...names2].join("::");
-}
-function inlineMap(code2) {
-  const match = /\n\/\/# sourceMappingURL=data:application\/json;(?:charset=utf-8;)?base64,([A-Za-z0-9+/=]+)\s*$/.exec(code2);
-  if (!match) return { code: code2, map: null };
-  return { code: code2.slice(0, match.index), map: JSON.parse(Buffer.from(match[1], "base64").toString("utf8")) };
-}
-function loadTransformer(modulePath, options) {
-  const loaded = createRequire2(import.meta.url)(modulePath);
-  const exported = loaded.default ?? loaded;
-  return typeof exported.createTransformer === "function" ? exported.createTransformer(options) : exported;
-}
-function createRecordingTransformer({ original, originalOptions = {}, packageRoot }) {
-  const inner = loadTransformer(original, originalOptions);
-  const root = path8.resolve(packageRoot) + path8.sep;
-  const normalise = (result) => {
-    if (typeof result === "string") return inlineMap(result);
-    if (result.map) return { code: result.code, map: typeof result.map === "string" ? JSON.parse(result.map) : result.map };
-    return inlineMap(result.code);
-  };
-  const rewrite = (compiled, sourcePath) => {
-    if (!path8.resolve(sourcePath).startsWith(root) || sourcePath.includes(`${path8.sep}node_modules${path8.sep}`)) {
-      return compiled;
-    }
-    const { code: code2, map } = normalise(compiled);
-    const rewritten = instrument(code2, { filename: sourcePath, map, packageRoot });
-    return rewritten ? { code: rewritten.code, map: rewritten.map } : compiled;
-  };
-  const transformer = {
-    canInstrument: false,
-    process(sourceText, sourcePath, options) {
-      return rewrite(inner.process(sourceText, sourcePath, options), sourcePath);
-    }
-  };
-  if (inner.processAsync) {
-    transformer.processAsync = async (sourceText, sourcePath, options) => rewrite(await inner.processAsync(sourceText, sourcePath, options), sourcePath);
-  }
-  return transformer;
-}
-function recordingEnvironment(Base) {
-  return class RepomapEnvironment extends Base {
-    constructor(config, context2) {
-      super(config, context2);
-      this.testPath = context2.testPath;
-      this.recorder = new Recorder(path8.basename(process.env.REPOMAP_ROOT ?? ""));
-      this.global[GLOBAL] = this.recorder;
-      this.failed = false;
-    }
-    async handleTestEvent(event, state) {
-      if (super.handleTestEvent) await super.handleTestEvent(event, state);
-      const recorder = this.recorder;
-      const projectRoot = process.env.REPOMAP_PROJECT ?? "";
-      switch (event.name) {
-        case "test_start":
-          recorder.beginTest(jestTestId(event.test, this.testPath, projectRoot));
-          break;
-        case "test_fn_start":
-          recorder.markPhase("call");
-          break;
-        case "test_fn_success":
-        case "test_fn_failure":
-          recorder.markPhase("teardown");
-          break;
-        case "test_done":
-          recorder.endTest(event.test.errors.length ? "fail" : "pass");
-          break;
-        case "test_skip":
-        case "test_todo":
-          break;
-        case "run_finish":
-          recorder.shareOutsideLines();
-          break;
-      }
-    }
-    async teardown() {
-      if (process.env.REPOMAP_PIECES) this.recorder.write(path8.join(process.env.REPOMAP_PIECES, `${randomUUID()}.json`));
-      await super.teardown();
-    }
-  };
-}
-function jestGlobalSetup() {
-  rmSync(process.env.REPOMAP_PIECES, { recursive: true, force: true });
-  mkdirSync(process.env.REPOMAP_PIECES, { recursive: true });
-}
-function jestGlobalTeardown() {
-  const pieces = process.env.REPOMAP_PIECES;
-  const outputs = readdirSync(pieces).filter((name) => name.endsWith(".json")).map((name) => JSON.parse(readFileSync(path8.join(pieces, name), "utf8")));
-  writeFileSync2(process.env.REPOMAP_OUT, JSON.stringify(mergeOutputs(outputs)));
-}
-
-// src/repomap/_plugin/js/node-test.mjs
-import { randomUUID as randomUUID2 } from "node:crypto";
-import { mkdirSync as mkdirSync2, readFileSync as readFileSync2, readdirSync as readdirSync2, writeFileSync as writeFileSync3 } from "node:fs";
-import module from "node:module";
-import path9 from "node:path";
-import { fileURLToPath as fileURLToPath6 } from "node:url";
-function inlineMap2(code2) {
-  const match = /\n\/\/# sourceMappingURL=data:application\/json;(?:charset=utf-8;)?base64,([A-Za-z0-9+/=]+)\s*$/.exec(code2);
-  if (!match) return { code: code2, map: null };
-  return { code: code2.slice(0, match.index), map: JSON.parse(Buffer.from(match[1], "base64").toString("utf8")) };
-}
-function rewriterFor(root) {
-  const packageRoot = path9.resolve(root);
-  return (source, filename) => {
-    if (!filename.startsWith(packageRoot + path9.sep) || filename.includes(`${path9.sep}node_modules${path9.sep}`)) {
-      return null;
-    }
-    const { code: code2, map } = inlineMap2(source);
-    const rewritten = instrument(code2, { filename, map, packageRoot });
-    if (!rewritten) return null;
-    const inline = Buffer.from(JSON.stringify(rewritten.map)).toString("base64");
-    return `${rewritten.code}
-//# sourceMappingURL=data:application/json;base64,${inline}`;
-  };
-}
-function loadHook(root) {
-  const rewrite = rewriterFor(root);
-  return (url, context2, nextLoad) => {
-    const loaded = nextLoad(url, context2);
-    if (!url.startsWith("file:") || loaded.source == null || !["module", "commonjs"].includes(loaded.format)) {
-      return loaded;
-    }
-    const rewritten = rewrite(String(loaded.source), fileURLToPath6(url));
-    return rewritten ? { ...loaded, source: rewritten } : loaded;
-  };
-}
-function registerLoadHook(root) {
-  if (typeof module.registerHooks !== "function") {
-    throw new Error(`repomap needs Node 22.15 or later to record node:test or Mocha tests (this is ${process.version}).`);
-  }
-  module.registerHooks({ load: loadHook(root) });
-  const rewrite = rewriterFor(root);
-  const compile = module.Module.prototype._compile;
-  module.Module.prototype._compile = function(content, filename, ...rest) {
-    return compile.call(this, rewrite(String(content), filename) ?? content, filename, ...rest);
-  };
-}
-function nodeTestId(filePath, fullName, projectRoot) {
-  const relative = filePath.startsWith(projectRoot + path9.sep) ? filePath.slice(projectRoot.length + 1) : filePath;
-  return [relative.split(path9.sep).join("/"), ...fullName.split(" > ")].join("::");
-}
-function recordNodeTests(testHooks, env2 = process.env) {
-  const recorder = globalThis[GLOBAL] = new Recorder(path9.basename(env2.REPOMAP_ROOT ?? ""));
-  testHooks.beforeEach((context2) => {
-    recorder.beginTest(nodeTestId(context2.filePath, context2.fullName, env2.REPOMAP_PROJECT ?? ""));
-    recorder.markPhase("call");
-  });
-  testHooks.afterEach(() => {
-    recorder.endTest("pass");
-  });
-  process.on("exit", () => {
-    recorder.shareOutsideLines();
-    mkdirSync2(env2.REPOMAP_PIECES, { recursive: true });
-    recorder.write(path9.join(env2.REPOMAP_PIECES, `${randomUUID2()}.json`));
-  });
-  return recorder;
-}
-async function* nodeTestReporter(source) {
-  const env2 = process.env;
-  const failed = /* @__PURE__ */ new Set();
-  const names2 = /* @__PURE__ */ new Map();
-  for await (const event of source) {
-    const data = event.data ?? {};
-    if (!data.file) continue;
-    const open = names2.get(data.file) ?? [];
-    names2.set(data.file, open);
-    if (event.type === "test:start") {
-      open.length = data.nesting;
-      open.push(data.name);
-    } else if (event.type === "test:fail" && data.details?.type !== "suite") {
-      const fullName = [...open.slice(0, data.nesting), data.name].join(" > ");
-      failed.add(nodeTestId(data.file, fullName, env2.REPOMAP_PROJECT ?? ""));
-    }
-  }
-  mkdirSync2(env2.REPOMAP_PIECES, { recursive: true });
-  const pieces = readdirSync2(env2.REPOMAP_PIECES).filter((name) => name.endsWith(".json")).map((name) => JSON.parse(readFileSync2(path9.join(env2.REPOMAP_PIECES, name), "utf8")));
-  const merged = mergeOutputs(pieces);
-  for (const id of failed) if (merged.tests[id]) merged.tests[id].outcome = "fail";
-  writeFileSync3(env2.REPOMAP_OUT, JSON.stringify(merged));
-}
-
-// src/repomap/_plugin/js/mocha.mjs
-import path10 from "node:path";
-function mochaTestId(test, projectRoot) {
-  const file3 = test.file ?? "";
-  const relative = file3.startsWith(projectRoot + path10.sep) ? file3.slice(projectRoot.length + 1) : file3;
-  return [relative.split(path10.sep).join("/"), ...test.titlePath()].join("::");
-}
-function mochaRecordingHooks(env2 = process.env) {
-  const recorder = globalThis[GLOBAL] = new Recorder(path10.basename(env2.REPOMAP_ROOT ?? ""));
-  const projectRoot = env2.REPOMAP_PROJECT ?? "";
-  let loadLines = null;
-  let file3 = null;
-  let fileTests = [];
-  let fileLines = /* @__PURE__ */ new Set();
-  const credit = (ids, lines) => {
-    for (const id of ids) for (const line of lines) recorder.tests.get(id)?.lines.add(line);
-  };
-  return {
-    beforeEach() {
-      const test = this.currentTest;
-      if (test.file !== file3) {
-        credit(fileTests, fileLines);
-        if (loadLines === null) loadLines = new Set(recorder.outside);
-        else fileLines = new Set(recorder.outside);
-        recorder.outside = /* @__PURE__ */ new Set();
-        file3 = test.file;
-        fileTests = [];
-      }
-      recorder.beginTest(mochaTestId(test, projectRoot));
-      recorder.markPhase("call");
-    },
-    afterEach() {
-      const test = this.currentTest;
-      recorder.endTest(test.state === "failed" ? "fail" : "pass");
-      fileTests.push(mochaTestId(test, projectRoot));
-    },
-    afterAll() {
-      credit(fileTests, fileLines);
-      credit([...recorder.tests.keys()], loadLines ?? []);
-      recorder.write(env2.REPOMAP_OUT);
-    }
-  };
-}
-
-// src/repomap/_plugin/js/trace.mjs
-import { writeFileSync as writeFileSync4 } from "node:fs";
-import path11 from "node:path";
-var PROGRAM = "program";
-function recordProgram(env2 = process.env) {
-  registerLoadHook(env2.REPOMAP_ROOT);
-  const recorder = globalThis[GLOBAL] = new Recorder(path11.basename(env2.REPOMAP_ROOT ?? ""));
-  recorder.beginTest(PROGRAM);
-  recorder.markPhase("call");
-  let raised = null;
-  process.on("uncaughtExceptionMonitor", (error) => {
-    raised = `${error?.name ?? "Error"}: ${error?.message ?? error}`.slice(0, 300);
-  });
-  process.on("exit", (code2) => {
-    recorder.endTest(code2 === 0 && !raised ? "pass" : "fail");
-    recorder.shareOutsideLines();
-    recorder.write(env2.REPOMAP_OUT);
-    writeFileSync4(env2.REPOMAP_RESULT, JSON.stringify(raised ? { exit: code2, raised } : { exit: code2 }));
-  });
-  return recorder;
-}
 
 // src/repomap/_plugin/js/react.mjs
 var HOOK = "__REACT_DEVTOOLS_GLOBAL_HOOK__";
@@ -56708,6 +56458,263 @@ async function recordUserActionsFromProject(recorderNow, load = (specifier) => i
   } catch {
   }
   recordUserActions(recorderNow, modules);
+}
+
+// src/repomap/_plugin/js/jest.mjs
+var ROOT_DESCRIBE_BLOCK_NAME = "ROOT_DESCRIBE_BLOCK";
+function jestTestId(test, testPath, projectRoot) {
+  const names2 = [test.name];
+  for (let block = test.parent; block && block.name !== ROOT_DESCRIBE_BLOCK_NAME; block = block.parent) {
+    names2.unshift(block.name);
+  }
+  const relative = testPath.startsWith(projectRoot + path8.sep) ? testPath.slice(projectRoot.length + 1) : testPath;
+  return [relative.split(path8.sep).join("/"), ...names2].join("::");
+}
+function inlineMap(code2) {
+  const match = /\n\/\/# sourceMappingURL=data:application\/json;(?:charset=utf-8;)?base64,([A-Za-z0-9+/=]+)\s*$/.exec(code2);
+  if (!match) return { code: code2, map: null };
+  return { code: code2.slice(0, match.index), map: JSON.parse(Buffer.from(match[1], "base64").toString("utf8")) };
+}
+function loadTransformer(modulePath, options) {
+  const loaded = createRequire2(import.meta.url)(modulePath);
+  const exported = loaded.default ?? loaded;
+  return typeof exported.createTransformer === "function" ? exported.createTransformer(options) : exported;
+}
+function createRecordingTransformer({ original, originalOptions = {}, packageRoot }) {
+  const inner = loadTransformer(original, originalOptions);
+  const root = path8.resolve(packageRoot) + path8.sep;
+  const normalise = (result) => {
+    if (typeof result === "string") return inlineMap(result);
+    if (result.map) return { code: result.code, map: typeof result.map === "string" ? JSON.parse(result.map) : result.map };
+    return inlineMap(result.code);
+  };
+  const rewrite = (compiled, sourcePath) => {
+    if (!path8.resolve(sourcePath).startsWith(root) || sourcePath.includes(`${path8.sep}node_modules${path8.sep}`)) {
+      return compiled;
+    }
+    const { code: code2, map } = normalise(compiled);
+    const rewritten = instrument(code2, { filename: sourcePath, map, packageRoot });
+    return rewritten ? { code: rewritten.code, map: rewritten.map } : compiled;
+  };
+  const transformer = {
+    canInstrument: false,
+    process(sourceText, sourcePath, options) {
+      return rewrite(inner.process(sourceText, sourcePath, options), sourcePath);
+    }
+  };
+  if (inner.processAsync) {
+    transformer.processAsync = async (sourceText, sourcePath, options) => rewrite(await inner.processAsync(sourceText, sourcePath, options), sourcePath);
+  }
+  return transformer;
+}
+function recordingEnvironment(Base) {
+  return class RepomapEnvironment extends Base {
+    constructor(config, context2) {
+      super(config, context2);
+      this.testPath = context2.testPath;
+      this.recorder = new Recorder(path8.basename(process.env.REPOMAP_ROOT ?? ""));
+      this.global[GLOBAL] = this.recorder;
+      this.failed = false;
+      installReactHook(this.recorder, this.global);
+      this.global.__repomapRecordUserActions = (modules) => recordUserActions(() => this.recorder, modules);
+    }
+    async handleTestEvent(event, state) {
+      if (super.handleTestEvent) await super.handleTestEvent(event, state);
+      const recorder = this.recorder;
+      const projectRoot = process.env.REPOMAP_PROJECT ?? "";
+      switch (event.name) {
+        case "test_start":
+          recorder.beginTest(jestTestId(event.test, this.testPath, projectRoot));
+          break;
+        case "test_fn_start":
+          recorder.markPhase("call");
+          break;
+        case "test_fn_success":
+        case "test_fn_failure":
+          recorder.markPhase("teardown");
+          break;
+        case "test_done":
+          recorder.endTest(event.test.errors.length ? "fail" : "pass");
+          break;
+        case "test_skip":
+        case "test_todo":
+          break;
+        case "run_finish":
+          recorder.shareOutsideLines();
+          break;
+      }
+    }
+    async teardown() {
+      if (process.env.REPOMAP_PIECES) this.recorder.write(path8.join(process.env.REPOMAP_PIECES, `${randomUUID()}.json`));
+      await super.teardown();
+    }
+  };
+}
+function jestGlobalSetup() {
+  rmSync(process.env.REPOMAP_PIECES, { recursive: true, force: true });
+  mkdirSync(process.env.REPOMAP_PIECES, { recursive: true });
+}
+function jestGlobalTeardown() {
+  const pieces = process.env.REPOMAP_PIECES;
+  const outputs = readdirSync(pieces).filter((name) => name.endsWith(".json")).map((name) => JSON.parse(readFileSync(path8.join(pieces, name), "utf8")));
+  writeFileSync2(process.env.REPOMAP_OUT, JSON.stringify(mergeOutputs(outputs)));
+}
+
+// src/repomap/_plugin/js/node-test.mjs
+import { randomUUID as randomUUID2 } from "node:crypto";
+import { mkdirSync as mkdirSync2, readFileSync as readFileSync2, readdirSync as readdirSync2, writeFileSync as writeFileSync3 } from "node:fs";
+import module from "node:module";
+import path9 from "node:path";
+import { fileURLToPath as fileURLToPath6 } from "node:url";
+function inlineMap2(code2) {
+  const match = /\n\/\/# sourceMappingURL=data:application\/json;(?:charset=utf-8;)?base64,([A-Za-z0-9+/=]+)\s*$/.exec(code2);
+  if (!match) return { code: code2, map: null };
+  return { code: code2.slice(0, match.index), map: JSON.parse(Buffer.from(match[1], "base64").toString("utf8")) };
+}
+function rewriterFor(root) {
+  const packageRoot = path9.resolve(root);
+  return (source, filename) => {
+    if (!filename.startsWith(packageRoot + path9.sep) || filename.includes(`${path9.sep}node_modules${path9.sep}`)) {
+      return null;
+    }
+    const { code: code2, map } = inlineMap2(source);
+    const rewritten = instrument(code2, { filename, map, packageRoot });
+    if (!rewritten) return null;
+    const inline = Buffer.from(JSON.stringify(rewritten.map)).toString("base64");
+    return `${rewritten.code}
+//# sourceMappingURL=data:application/json;base64,${inline}`;
+  };
+}
+function loadHook(root) {
+  const rewrite = rewriterFor(root);
+  return (url, context2, nextLoad) => {
+    const loaded = nextLoad(url, context2);
+    if (!url.startsWith("file:") || loaded.source == null || !["module", "commonjs"].includes(loaded.format)) {
+      return loaded;
+    }
+    const rewritten = rewrite(String(loaded.source), fileURLToPath6(url));
+    return rewritten ? { ...loaded, source: rewritten } : loaded;
+  };
+}
+function registerLoadHook(root) {
+  if (typeof module.registerHooks !== "function") {
+    throw new Error(`repomap needs Node 22.15 or later to record node:test or Mocha tests (this is ${process.version}).`);
+  }
+  module.registerHooks({ load: loadHook(root) });
+  const rewrite = rewriterFor(root);
+  const compile = module.Module.prototype._compile;
+  module.Module.prototype._compile = function(content, filename, ...rest) {
+    return compile.call(this, rewrite(String(content), filename) ?? content, filename, ...rest);
+  };
+}
+function nodeTestId(filePath, fullName, projectRoot) {
+  const relative = filePath.startsWith(projectRoot + path9.sep) ? filePath.slice(projectRoot.length + 1) : filePath;
+  return [relative.split(path9.sep).join("/"), ...fullName.split(" > ")].join("::");
+}
+function recordNodeTests(testHooks, env2 = process.env) {
+  const recorder = globalThis[GLOBAL] = new Recorder(path9.basename(env2.REPOMAP_ROOT ?? ""));
+  testHooks.beforeEach((context2) => {
+    recorder.beginTest(nodeTestId(context2.filePath, context2.fullName, env2.REPOMAP_PROJECT ?? ""));
+    recorder.markPhase("call");
+  });
+  testHooks.afterEach(() => {
+    recorder.endTest("pass");
+  });
+  process.on("exit", () => {
+    recorder.shareOutsideLines();
+    mkdirSync2(env2.REPOMAP_PIECES, { recursive: true });
+    recorder.write(path9.join(env2.REPOMAP_PIECES, `${randomUUID2()}.json`));
+  });
+  return recorder;
+}
+async function* nodeTestReporter(source) {
+  const env2 = process.env;
+  const failed = /* @__PURE__ */ new Set();
+  const names2 = /* @__PURE__ */ new Map();
+  for await (const event of source) {
+    const data = event.data ?? {};
+    if (!data.file) continue;
+    const open = names2.get(data.file) ?? [];
+    names2.set(data.file, open);
+    if (event.type === "test:start") {
+      open.length = data.nesting;
+      open.push(data.name);
+    } else if (event.type === "test:fail" && data.details?.type !== "suite") {
+      const fullName = [...open.slice(0, data.nesting), data.name].join(" > ");
+      failed.add(nodeTestId(data.file, fullName, env2.REPOMAP_PROJECT ?? ""));
+    }
+  }
+  mkdirSync2(env2.REPOMAP_PIECES, { recursive: true });
+  const pieces = readdirSync2(env2.REPOMAP_PIECES).filter((name) => name.endsWith(".json")).map((name) => JSON.parse(readFileSync2(path9.join(env2.REPOMAP_PIECES, name), "utf8")));
+  const merged = mergeOutputs(pieces);
+  for (const id of failed) if (merged.tests[id]) merged.tests[id].outcome = "fail";
+  writeFileSync3(env2.REPOMAP_OUT, JSON.stringify(merged));
+}
+
+// src/repomap/_plugin/js/mocha.mjs
+import path10 from "node:path";
+function mochaTestId(test, projectRoot) {
+  const file3 = test.file ?? "";
+  const relative = file3.startsWith(projectRoot + path10.sep) ? file3.slice(projectRoot.length + 1) : file3;
+  return [relative.split(path10.sep).join("/"), ...test.titlePath()].join("::");
+}
+function mochaRecordingHooks(env2 = process.env) {
+  const recorder = globalThis[GLOBAL] = new Recorder(path10.basename(env2.REPOMAP_ROOT ?? ""));
+  const projectRoot = env2.REPOMAP_PROJECT ?? "";
+  let loadLines = null;
+  let file3 = null;
+  let fileTests = [];
+  let fileLines = /* @__PURE__ */ new Set();
+  const credit = (ids, lines) => {
+    for (const id of ids) for (const line of lines) recorder.tests.get(id)?.lines.add(line);
+  };
+  return {
+    beforeEach() {
+      const test = this.currentTest;
+      if (test.file !== file3) {
+        credit(fileTests, fileLines);
+        if (loadLines === null) loadLines = new Set(recorder.outside);
+        else fileLines = new Set(recorder.outside);
+        recorder.outside = /* @__PURE__ */ new Set();
+        file3 = test.file;
+        fileTests = [];
+      }
+      recorder.beginTest(mochaTestId(test, projectRoot));
+      recorder.markPhase("call");
+    },
+    afterEach() {
+      const test = this.currentTest;
+      recorder.endTest(test.state === "failed" ? "fail" : "pass");
+      fileTests.push(mochaTestId(test, projectRoot));
+    },
+    afterAll() {
+      credit(fileTests, fileLines);
+      credit([...recorder.tests.keys()], loadLines ?? []);
+      recorder.write(env2.REPOMAP_OUT);
+    }
+  };
+}
+
+// src/repomap/_plugin/js/trace.mjs
+import { writeFileSync as writeFileSync4 } from "node:fs";
+import path11 from "node:path";
+var PROGRAM = "program";
+function recordProgram(env2 = process.env) {
+  registerLoadHook(env2.REPOMAP_ROOT);
+  const recorder = globalThis[GLOBAL] = new Recorder(path11.basename(env2.REPOMAP_ROOT ?? ""));
+  recorder.beginTest(PROGRAM);
+  recorder.markPhase("call");
+  let raised = null;
+  process.on("uncaughtExceptionMonitor", (error) => {
+    raised = `${error?.name ?? "Error"}: ${error?.message ?? error}`.slice(0, 300);
+  });
+  process.on("exit", (code2) => {
+    recorder.endTest(code2 === 0 && !raised ? "pass" : "fail");
+    recorder.shareOutsideLines();
+    recorder.write(env2.REPOMAP_OUT);
+    writeFileSync4(env2.REPOMAP_RESULT, JSON.stringify(raised ? { exit: code2, raised } : { exit: code2 }));
+  });
+  return recorder;
 }
 export {
   GLOBAL,

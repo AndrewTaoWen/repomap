@@ -1,6 +1,7 @@
 // How the JS recorder writes values down (docs/typescript-design.md, D8).
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { runInNewContext } from "node:vm";
 import { newSummary, note, short, typeName } from "../../src/repomap/_plugin/js/values.mjs";
 
 test("types are named the way a JS developer would name them", () => {
@@ -68,4 +69,10 @@ test("functions and test doubles print as ƒ name, also inside objects", () => {
   assert.equal(short(function applyCode() {}).repr, "ƒ applyCode");
   assert.equal(short({ save: mock, onApply: function applyCode() {} }).repr, "{ save: ƒ mock, onApply: ƒ applyCode }");
   assert.equal(short([() => 1]).repr, "[ ƒ ]");
+});
+
+test("objects from another realm read the same, as Jest's test files make them", () => {
+  // Jest runs each test file in its own context, so '{ save: jest.fn() }' has that context's Object prototype
+  const store = runInNewContext("({ save: Object.assign(function mockConstructor() {}, { _isMockFunction: true }) })");
+  assert.equal(short(store).repr, "{ save: ƒ mock }");
 });
