@@ -199,3 +199,26 @@ def test_the_runner_is_read_from_package_json(tmp_path):
     (tmp_path / "package.json").write_text('{"devDependencies": {"left-pad": "1.0.0"}}')
     assert lang.javascript.detect_runner(tmp_path) is None
     assert not lang.javascript.is_project(tmp_path)
+
+
+def test_a_jest_project_is_recorded_with_jest(tmp_path):
+    """package.json listing jest (or with a 'jest' section) means the Jest runner, and a JavaScript project."""
+    (tmp_path / "package.json").write_text('{"devDependencies": {"jest": "30.5.2"}}')
+    assert lang.javascript.detect_runner(tmp_path) == "jest"
+    assert lang.detect(tmp_path) == "javascript"
+
+    (tmp_path / "package.json").write_text('{"jest": {"testEnvironment": "node"}}')
+    assert lang.javascript.detect_runner(tmp_path) == "jest"
+
+
+def test_the_jest_command_names_tests_with_spaces():
+    """Jest's '-t' matches a test's describe blocks and name joined by single spaces, not Vitest's ' > '."""
+    command = lang.javascript.run_command({"runner": "jest"}, ["tests/cart.test.ts::Cart::item count"])
+    assert command == "npx jest tests/cart.test.ts -t '^(Cart item count)$'"
+
+
+def test_jest_failing_tests_are_not_a_broken_run():
+    """Jest exits with 1 both when tests fail and when it can't start; only a run prints the 'Tests:' summary."""
+    assert lang.jest.could_not_run(1, "FAIL tests/a.test.ts\nTests:       1 failed, 3 passed, 4 total\n") is None
+    assert lang.jest.could_not_run(1, "● Validation Error:\n  Module ts-jest in the transform option was not found.") \
+        == ["● Validation Error:"]

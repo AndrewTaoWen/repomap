@@ -7,12 +7,15 @@
 //                   puts it on the test's global object where the rewritten code finds it, and hears Jest's test
 //                   events, which say when each test starts, when its body runs and how it ended
 //
+// plus a global setup and teardown that merge what each test file recorded, as Vitest's global setup does.
+//
 // Both run in Jest's worker processes, outside the sandbox the tests run in; only the recorder's global crosses.
 import { randomUUID } from "node:crypto";
+import { mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
 import { GLOBAL, instrument } from "./instrument.mjs";
-import { Recorder } from "./recorder.mjs";
+import { Recorder, mergeOutputs } from "./recorder.mjs";
 
 // the describe block Jest wraps every test file in; it isn't part of a test's name
 const ROOT_DESCRIBE_BLOCK_NAME = "ROOT_DESCRIBE_BLOCK";
@@ -123,4 +126,18 @@ export function recordingEnvironment(Base) {
       await super.teardown();
     }
   };
+}
+
+/** Jest's global setup, before any test file: start with an empty pieces folder. */
+export function jestGlobalSetup() {
+  rmSync(process.env.REPOMAP_PIECES, { recursive: true, force: true });
+  mkdirSync(process.env.REPOMAP_PIECES, { recursive: true });
+}
+
+/** Jest's global teardown, after every test file: merge what each one recorded into the file repomap reads. */
+export function jestGlobalTeardown() {
+  const pieces = process.env.REPOMAP_PIECES;
+  const outputs = readdirSync(pieces).filter(name => name.endsWith(".json"))
+    .map(name => JSON.parse(readFileSync(path.join(pieces, name), "utf8")));
+  writeFileSync(process.env.REPOMAP_OUT, JSON.stringify(mergeOutputs(outputs)));
 }
