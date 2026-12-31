@@ -15,6 +15,7 @@ export interface Callable {
   template?: string;  // the call to offer, when the CLI gave one
   start?: number; end?: number;  // its lines, counting from 1, when the CLI gave them
   language?: "python" | "javascript";  // what the CLI read it as; Python when missing
+  component?: boolean;  // a React component: rendered with props ('<Row item={item} />'), its args are the props
 }
 
 const isJavaScript = (f: Callable) => f.language === "javascript";
@@ -23,7 +24,7 @@ const DEF = /^(\s*)(?:async\s+)?def\s+(\w+)\s*\(/;
 const CLASS = /^(\s*)class\s+(\w+)/;
 
 /** A parameter as the caller sees it. Keyword ones can only be passed by name, positional ones only by place. */
-export interface Param { name: string; default?: string; kind: "any" | "keyword" | "positional" | "rest" }
+export interface Param { name: string; default?: string; kind: "any" | "keyword" | "positional" | "rest" | "prop" }
 
 /** The callable functions in a file's text, in order. */
 export function callablesIn(text: string): Callable[] {
@@ -225,6 +226,11 @@ function newInstance(f: Callable): string {
 // The JavaScript call the answers make: arguments go by place, so an empty answer before a given one passes
 // 'undefined' (which takes the default); a constructor is called with 'new', a method on the instance answered.
 function javaScriptCall(f: Callable, answers: Record<string, string>): string {
+  // a React component is rendered with the props answered; a prop left empty is left out, so its default applies
+  if (f.component) {
+    const props = f.args.map(p => [p.name, (answers[p.name] ?? "").trim()]).filter(([, answer]) => answer);
+    return `<${f.name}${props.map(([name, answer]) => ` ${name}={${answer}}`).join("")} />`;
+  }
   const given = f.args.map(p => (answers[p.name] ?? "").trim());
   const last = given.reduce((at, answer, k) => answer ? k : at, -1);
   const args = f.args.slice(0, last + 1).map((p, k) => {
