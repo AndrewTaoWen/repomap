@@ -169,11 +169,12 @@ def could_not_run(exit_code, output):
     return (reasons or output.splitlines())[-8:]
 
 
-def run_command(memory, tests):
+def run_command(memory, tests, whole_files=False):
     """The command a person runs to run these tests themselves: Jest takes the test files, and a pattern that
     matches the tests' full names (their describe blocks and name, joined by spaces, as Jest names them)."""
     files = sorted({test.split("::", 1)[0] for test in tests})
-    return "npx jest " + " ".join(shlex.quote(file) for file in files) + " -t " + shlex.quote(name_pattern(tests))
+    command = "npx jest " + " ".join(shlex.quote(file) for file in files)
+    return command if whole_files else command + " -t " + shlex.quote(name_pattern(tests))
 
 
 def name_pattern(tests):

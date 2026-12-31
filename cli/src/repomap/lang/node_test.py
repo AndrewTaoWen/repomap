@@ -116,12 +116,13 @@ def could_not_run(exit_code, output):
     return (reasons or output.splitlines())[-8:]
 
 
-def run_command(memory, tests):
+def run_command(memory, tests, whole_files=False):
     """The command a person runs to run these tests themselves: the project's Node flags, the test files, and a
     pattern that matches the tests' full names (their describe blocks and name, joined by spaces)."""
     flags, _ = script_parts(Path("."))
     files = sorted({test.split("::", 1)[0] for test in tests})
-    return shlex.join(["node", *flags, "--test", "--test-name-pattern", name_pattern(tests), *files])
+    pattern = [] if whole_files else ["--test-name-pattern", name_pattern(tests)]
+    return shlex.join(["node", *flags, "--test", *pattern, *files])
 
 
 def name_pattern(tests):

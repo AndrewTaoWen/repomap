@@ -81,10 +81,11 @@ def could_not_run(exit_code, output):
     return (reasons or output.splitlines())[-8:]
 
 
-def run_command(memory, tests):
+def run_command(memory, tests, whole_files=False):
     """The command a person runs to run these tests themselves: Mocha takes the test files, and a pattern that
     matches the tests' full titles (their describe blocks and name, joined by spaces)."""
     files = sorted({test.split("::", 1)[0] for test in tests})
+    # always with the pattern: a project's .mocharc 'spec' adds its own test files to the ones named here
     return "npx mocha " + " ".join(shlex.quote(file) for file in files) + " --grep " + shlex.quote(name_pattern(tests))
 
 

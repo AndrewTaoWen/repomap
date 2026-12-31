@@ -1050,8 +1050,7 @@ def impact(a):
     if stale:
         print(f"\n{len(stale)} library files changed since recording; run `repomap refresh` to update.")
     if tests:
-        sel = sorted({t.split('[')[0] for t in tests}) if len(tests) < 40 else sorted(by_tf)
-        print(f"\nRun them:\n  {lang.for_recording(m).run_command(m, sel)}")
+        print(f"\nRun them:\n  {lang.for_recording(m).run_command(m, sorted(tests))}")
 
 
 # ---------- refresh ----------

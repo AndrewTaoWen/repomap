@@ -111,15 +111,41 @@ def could_not_run(exit_code, output):
     return (reasons or output.splitlines())[-8:]
 
 
-def run_command(memory, tests):
+def run_command(memory, tests, whole_files=False):
     """The command a person runs to run these tests themselves: Vitest takes the test files, and a pattern that
     matches the tests' full names (their describe blocks and name, joined by ' > ', as Vitest names them)."""
     files = sorted({test.split("::", 1)[0] for test in tests})
-    return "npx vitest run " + " ".join(shlex.quote(file) for file in files) + " -t " + shlex.quote(name_pattern(tests))
+    command = "npx vitest run " + " ".join(shlex.quote(file) for file in files)
+    return command if whole_files else command + " -t " + shlex.quote(name_pattern(tests))
 
 
-def name_pattern(tests):
+def name_pattern(tests, folder=Path(".")):
     """A regular expression for Vitest's '-t' that matches exactly these tests ('file::describe::name' ids) by their
-    full names, the describe blocks and name joined by ' > '."""
-    names = sorted({" > ".join(test.split("::")[1:]) for test in tests})
-    return "^(" + "|".join(re.sub(r"[.*+?^${}()|[\]\\/]", r"\\\g<0>", name) for name in names) + ")$"
+    full names. How Vitest joins a full name changed over versions, so the pattern follows the installed one."""
+    start, separator = name_format(folder)
+    names = sorted({tuple(test.split("::")[1:]) for test in tests})
+    return start + "(" + "|".join(separator.join(escape_regex(part) for part in name) for name in names) + ")$"
+
+
+def escape_regex(text):
+    """The text with the characters a regular expression treats specially escaped."""
+    return re.sub(r"[.*+?^${}()|[\]\\/]", r"\\\g<0>", text)
+
+
+def name_format(folder=Path(".")):
+    """How the installed Vitest spells a test's full name for '-t', as (pattern start, separator between the describe
+    blocks and the name). Vitest 5 joins them with ' > '; 2 and 3 with a space; 1 with a space and a space in front.
+    When the version is unknown (or 4, not checked), the pattern takes either spelling."""
+    try:
+        version = json.loads((Path(folder) / "node_modules" / "vitest" / "package.json").read_text())["version"]
+        major = int(version.split(".")[0])
+    except (OSError, ValueError, KeyError):
+        major = None
+
+    if major is not None and major >= 5:
+        return "^", " > "
+    if major in (2, 3):
+        return "^", " "
+    if major == 1:
+        return "^ ?", " "
+    return "^ ?", "(?: > | )"

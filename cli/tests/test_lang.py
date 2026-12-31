@@ -1,6 +1,6 @@
 """The language seam: the parts of repomap that depend on the project's language go through an adapter, and a
 recording that doesn't name its language is read as Python, so every existing recording keeps working."""
-import sys
+import json, sys
 
 import pytest
 
@@ -154,13 +154,70 @@ def test_js_modules_are_shown_by_their_path():
     assert cli.module("pkg/sub/__init__.py:f") == "pkg.sub"
 
 
-def test_the_vitest_command_runs_exactly_the_named_tests():
+def install_vitest(folder, version):
+    """A stand-in for an installed Vitest of the given version: just its package.json."""
+    (folder / "node_modules" / "vitest").mkdir(parents=True)
+    (folder / "node_modules" / "vitest" / "package.json").write_text(json.dumps({"version": version}))
+
+
+def test_the_vitest_command_runs_exactly_the_named_tests(tmp_path, monkeypatch):
     """The 'Run them' line for a JS recording passes Vitest the test files and a name pattern built from the
-    'file::describe::name' ids, joined with ' > ' as Vitest names tests, with regex characters escaped."""
+    'file::describe::name' ids, joined with ' > ' as Vitest 5 names tests, with regex characters escaped."""
+    monkeypatch.chdir(tmp_path)
+    install_vitest(tmp_path, "5.1.2")
     tests = ["tests/cart.test.ts::Cart::item count", "tests/money.test.ts::round (half up)"]
     command = lang.javascript.run_command({}, tests)
     assert command == ("npx vitest run tests/cart.test.ts tests/money.test.ts "
                        "-t '^(Cart > item count|round \\(half up\\))$'")
+
+
+def test_the_vitest_name_pattern_follows_the_installed_version(tmp_path):
+    """Vitest spells full names differently by version: superstruct's Vitest 1.6 skipped every test when given the
+    ' > ' names Vitest 5 uses, so refresh and 'call --from' ran nothing there."""
+    tests = ["tests/cart.test.ts::Cart::adds"]
+    expected = {"1.6.1": "^ ?(Cart adds)$", "3.2.7": "^(Cart adds)$", "5.1.2": "^(Cart > adds)$",
+                "4.1.12": "^ ?(Cart(?: > | )adds)$"}
+
+    for version, pattern in expected.items():
+        folder = tmp_path / version
+        install_vitest(folder, version)
+        assert lang.vitest.name_pattern(tests, folder) == pattern
+
+    # no Vitest found: a pattern that takes either spelling
+    assert lang.vitest.name_pattern(tests, tmp_path / "nowhere") == "^ ?(Cart(?: > | )adds)$"
+
+
+def test_every_test_of_a_file_is_run_by_naming_the_file(tmp_path, monkeypatch):
+    """When the tests are all the recorded tests of their files, the command names just the files (Mocha aside). On
+    superstruct a change reached 219 of 225 tests, and a pattern of 219 names is a wall of text nobody can check."""
+    monkeypatch.chdir(tmp_path)
+    install_vitest(tmp_path, "5.1.2")
+    recorded = {"tests/cart.test.ts::Cart::adds": [], "tests/cart.test.ts::Cart::removes": [],
+                "tests/money.test.ts::rounds": []}
+    memory = {"tests_map": recorded}
+
+    every_cart_test = ["tests/cart.test.ts::Cart::adds", "tests/cart.test.ts::Cart::removes"]
+    assert lang.javascript.run_command(memory, every_cart_test) == "npx vitest run tests/cart.test.ts"
+
+    assert lang.javascript.run_command({**memory, "runner": "jest"}, every_cart_test) == "npx jest tests/cart.test.ts"
+
+    # Mocha keeps its pattern, since a .mocharc 'spec' would add the project's other test files back
+    mocha = lang.javascript.run_command({**memory, "runner": "mocha"}, every_cart_test)
+    assert mocha.endswith("--grep '^(Cart adds|Cart removes)$'")
+
+    one_cart_test = ["tests/cart.test.ts::Cart::adds"]
+    assert lang.javascript.run_command(memory, one_cart_test).endswith("-t '^(Cart > adds)$'")
+
+
+def test_a_python_command_names_test_files_past_40_tests():
+    """Past 40 tests, pytest is given their test files; up to 40, each test once, without its '[case]'."""
+    memory = {"python": "python3"}
+    many = [f"tests/test_a.py::test_{number}" for number in range(30)] + [
+        f"tests/test_b.py::test_{number}" for number in range(15)]
+    assert lang.python.run_command(memory, many) == "python3 -m pytest -q tests/test_a.py tests/test_b.py"
+
+    few = ["tests/test_a.py::test_x[1]", "tests/test_a.py::test_x[2]"]
+    assert lang.python.run_command(memory, few) == "python3 -m pytest -q tests/test_a.py::test_x"
 
 
 def test_refresh_runs_single_vitest_tests_by_name_but_whole_files_as_files(tmp_path, monkeypatch):
@@ -168,7 +225,7 @@ def test_refresh_runs_single_vitest_tests_by_name_but_whole_files_as_files(tmp_p
     then no pattern is added."""
     monkeypatch.chdir(tmp_path)
     (tmp_path / "src").mkdir()
-    (tmp_path / "node_modules" / "vitest").mkdir(parents=True)  # a stand-in for an installed Vitest
+    install_vitest(tmp_path, "5.1.2")
     (tmp_path / "node_modules" / "vitest" / "vitest.mjs").write_text("")
     memory = {"package": "src", "python": "node"}
 

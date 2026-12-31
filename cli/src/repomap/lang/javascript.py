@@ -78,8 +78,17 @@ def could_not_run(exit_code, output, memory=None):
 
 
 def run_command(memory, tests):
-    """The command a person runs to run these tests themselves, in the recording's runner."""
-    return runner_for(memory).run_command(memory, tests)
+    """The command a person runs to run these tests themselves, in the recording's runner. When the tests are
+    every recorded test of their files, the command names only the files, with no name pattern."""
+    return runner_for(memory).run_command(memory, tests, whole_files=covers_whole_files(memory, tests))
+
+
+def covers_whole_files(memory, tests):
+    """Whether these tests are all the recorded tests of the files they're in."""
+    recorded = memory.get("tests_map") or {}
+    files = {test.split("::", 1)[0] for test in tests}
+    in_those_files = {test for test in recorded if test.split("::", 1)[0] in files}
+    return bool(in_those_files) and in_those_files <= set(tests)
 
 
 def is_source(path):
