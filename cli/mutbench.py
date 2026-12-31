@@ -19,7 +19,7 @@ import argparse, ast, json, random, signal, statistics, subprocess, sys, tempfil
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "src"))
-from repomap import cli as rm  # noqa: E402
+from repomap import cli as rm, lang  # noqa: E402
 
 FLIP = {ast.Eq: ast.NotEq, ast.NotEq: ast.Eq, ast.Lt: ast.GtE, ast.GtE: ast.Lt, ast.Gt: ast.LtE, ast.LtE: ast.Gt,
         ast.Is: ast.IsNot, ast.IsNot: ast.Is, ast.In: ast.NotIn, ast.NotIn: ast.In}
@@ -65,7 +65,7 @@ def clear_pyc(path):
 
 def failing(m, junit):
     p = subprocess.run([m["python"], "-m", "pytest", "-q", "-x" if False else "-q", "-p", "no:cacheprovider",
-                        "-p", "no:randomly", "-o", "addopts=", f"--junitxml={junit}", *m.get("pytest_args", []),
+                        "-p", "no:randomly", "-o", "addopts=", *lang.python.project_addopts(), f"--junitxml={junit}", *m.get("pytest_args", []),
                         *([m["tests"]] if isinstance(m["tests"], str) else m["tests"])],  # one test path or several
                        capture_output=True, text=True, env={**__import__("os").environ,
                        "PYTHONPATH": str(Path(m["package"]).parent),
