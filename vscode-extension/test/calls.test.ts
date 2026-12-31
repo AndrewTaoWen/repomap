@@ -1,5 +1,5 @@
 import * as assert from "assert";
-import { answerProblem, callFromAnswers, callOutcome, callSpec, callTemplate, callablesIn, changedAnswers, questionsFor, valueAsCode } from "../src/calls";
+import { Callable, answerProblem, callFromAnswers, callOutcome, callSpec, callTemplate, callablesIn, changedAnswers, questionsFor, valueAsCode } from "../src/calls";
 
 // shaped like the taskboard example: top-level functions, a class with methods, a nested helper
 const SOURCE = `"""Tasks."""
@@ -159,5 +159,40 @@ describe("changedAnswers", () => {
   it("sends only what was changed: an answer left alone or emptied stays the test's own", () => {
     const questions = [{ name: "store", value: "", hint: "" }, { name: "title", value: "'a'", hint: "" }, { name: "due", value: "'b'", hint: "" }, { name: "n", value: "1", hint: "" }];
     assert.deepStrictEqual(changedAnswers(questions, { store: "", title: "'a' ", due: "'c'", n: "" }), ["due='c'"]);
+  });
+});
+
+// what 'repomap callables' gives for src/shopkit/cart.ts
+const CART_ADD: Callable = { name: "add", className: "Cart", line: 11, start: 12, end: 17, receiver: "this", language: "javascript",
+  args: [{ name: "sku", kind: "any" }, { name: "qty", default: "1", kind: "any" }], params: ["sku", "qty"],
+  template: "new Cart(catalog).add(sku, qty)" };
+
+describe("TypeScript and JavaScript calls", () => {
+  it("offers the CLI's call as it is", () => {
+    assert.strictEqual(callTemplate(CART_ADD), "new Cart(catalog).add(sku, qty)");
+  });
+  it("asks for the instance a method is called on, starting from the constructor call", () => {
+    assert.deepStrictEqual(questionsFor(CART_ADD, { sku: { type: "string", repr: '"book"' } }).map(q => [q.name, q.value]),
+      [["this", "new Cart(catalog)"], ["sku", '"book"'], ["qty", ""]]);
+  });
+  it("passes arguments by place: an empty one before a given one is undefined, so it takes its default", () => {
+    const f: Callable = { ...CART_ADD, name: "price", receiver: "", args: [{ name: "a", default: "1", kind: "any" }, { name: "b", kind: "any" }],
+      params: ["a", "b"], template: "Cart.price(a, b)" };
+    assert.strictEqual(callFromAnswers(f, { b: "2" }), "Cart.price(undefined, 2)");
+  });
+  it("calls a method on the instance given, a constructor with 'new', and spreads a rest parameter", () => {
+    assert.strictEqual(callFromAnswers(CART_ADD, { this: "cart", sku: '"pen"' }), 'cart.add("pen")');
+    assert.strictEqual(callFromAnswers(CART_ADD, { sku: '"pen"', qty: "3" }), '(new Cart(catalog)).add("pen", 3)');
+    const make: Callable = { ...CART_ADD, name: "constructor", receiver: "", args: [{ name: "catalog", kind: "any" }], params: ["catalog"] };
+    assert.strictEqual(callFromAnswers(make, { catalog: "new Catalog()" }), "new Cart(new Catalog())");
+    const sum: Callable = { name: "sum", line: 0, receiver: "", language: "javascript", args: [{ name: "values", kind: "rest" }], params: ["...values"] };
+    assert.strictEqual(callFromAnswers(sum, { values: "[1, 2]" }), "sum(...[1, 2])");
+  });
+  it("types recorded values back in: numbers, strings, booleans and plain objects, but not class instances or cut values", () => {
+    const code = (repr: string) => valueAsCode({ type: "x", repr }, 300, "javascript");
+    assert.deepStrictEqual([code("2.5"), code('"book"'), code("true"), code("{ sku: 'A', price: 2.5 }"), code("[ 1, 2 ]")],
+      ["2.5", '"book"', "true", "{ sku: 'A', price: 2.5 }", "[ 1, 2 ]"]);
+    assert.deepStrictEqual([code("Cart { lines: Map(0) {} }"), code("[Function: f]"), code("[ 1, 2, ... 18 more items ]")],
+      [undefined, undefined, undefined]);
   });
 });

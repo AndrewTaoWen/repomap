@@ -4,17 +4,18 @@
 import { execFile } from "child_process";
 import { Exec, splitCommand } from "./cli";
 import { relativePath } from "./follow";
+import { isSourceFile } from "./languages";
 
 /** Refreshing is off, has nothing to do ('idle'), is waiting for saves to stop, is running, or failed. */
 export interface RefreshStatus { state: "off" | "idle" | "waiting" | "running" | "failed"; message: string; at?: number }
 
 export const WAIT_MS = 1000;
 
-/** Whether saving this file should refresh: a Python file in the recording's folder, outside hidden folders and
- *  virtualenvs (their code isn't the project's). */
+/** Whether saving this file should refresh: a Python, TypeScript or JavaScript file in the recording's folder,
+ *  outside hidden folders, virtualenvs and installed packages (their code isn't the project's). */
 export function isProjectFile(root: string, file: string): boolean {
   const rel = relativePath(root, file);
-  return Boolean(rel && rel.endsWith(".py") &&
+  return Boolean(rel && isSourceFile(rel) &&
     !rel.split("/").slice(0, -1).some(part => part.startsWith(".") || ["venv", "env", "node_modules", "site-packages", "__pycache__"].includes(part)));
 }
 

@@ -1,5 +1,5 @@
 import * as assert from "assert";
-import { Exec, runCall, runCallFrom, runFlow, splitCommand } from "../src/cli";
+import { Exec, ExecWithInput, runCall, runCallFrom, runCallables, runFlow, splitCommand } from "../src/cli";
 
 // a fake execFile that records what was run and answers with the given output
 function fakeExec(answer: { error?: Error & { code?: string }; stdout?: string; stderr?: string }, seen: string[][]): Exec {
@@ -66,5 +66,20 @@ describe("runCallFrom", () => {
     const ok = fakeExec({ stdout: '{"name": "call::x", "steps": 1, "truncated": false, "result": {}}' }, seen);
     await runCallFrom("repomap", "/repo", { test: "tests/t.py::test_a[-1]", key: "a.py:f", nth: 2, set: ["x=-1", "y='a b'"] }, ok);
     assert.deepStrictEqual(seen, [["repomap", "call", "--from=tests/t.py::test_a[-1]", "--function=a.py:f", "--nth=2", "--set=x=-1", "--set=y='a b'", "--json"]]);
+  });
+});
+
+describe("runCallables", () => {
+  it("asks 'repomap callables FILE --stdin --json' and sends the editor's text on standard input", async () => {
+    const seen: string[][] = [], sent: string[] = [];
+    const exec: ExecWithInput = (file, args, _options, done) => {
+      seen.push([file, ...args]);
+      setImmediate(() => done(null, '{"language": "javascript", "file": "src/a.ts", "callables": [], "functions": []}', ""));
+      return { stdin: { end: (text: string) => { sent.push(text); } } };
+    };
+    const answer = await runCallables("repomap", "/repo", "src/a.ts", "export function f() {}\n", exec);
+    assert.deepStrictEqual(seen, [["repomap", "callables", "src/a.ts", "--stdin", "--json"]]);
+    assert.deepStrictEqual(sent, ["export function f() {}\n"]);
+    assert.strictEqual(answer.language, "javascript");
   });
 });

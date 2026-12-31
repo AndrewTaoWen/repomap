@@ -1,6 +1,8 @@
-// "Run with values…": the functions in a Python file that can be called on their own, and the call to offer for
-// each, which you edit before 'repomap call' traces it; or the parameters to ask for one by one, the recorded values to
-// suggest, and the call the answers make. Kept free of the vscode API so it can be tested on its own.
+// "Run with values…": the functions in a file that can be called on their own, and the call to offer for each, which
+// you edit before 'repomap call' traces it; or the parameters to ask for one by one, the recorded values to suggest,
+// and the call the answers make. Which functions there are comes from the CLI ('repomap callables', for Python and
+// TypeScript/JavaScript); callablesIn below reads Python itself, for a CLI too old to answer. Kept free of the vscode
+// API so it can be tested on its own.
 
 /** A function you can call: a top-level 'def', or a method of a top-level class. Nested functions are left out. */
 export interface Callable {
@@ -8,15 +10,20 @@ export interface Callable {
   className?: string;
   line: number;  // 0-based line of the 'def'
   args: Param[];  // the same parameters, for asking one by one
-  receiver: "" | "self" | "cls";  // what a method is called on; "" for functions and static methods
+  receiver: "" | "self" | "cls" | "this";  // what a method is called on; "" for functions and static methods
   params: string[];  // what the caller passes: 'name', or 'name=default'; no self/cls, *args or **kwargs
+  template?: string;  // the call to offer, when the CLI gave one
+  start?: number; end?: number;  // its lines, counting from 1, when the CLI gave them
+  language?: "python" | "javascript";  // what the CLI read it as; Python when missing
 }
+
+const isJavaScript = (f: Callable) => f.language === "javascript";
 
 const DEF = /^(\s*)(?:async\s+)?def\s+(\w+)\s*\(/;
 const CLASS = /^(\s*)class\s+(\w+)/;
 
 /** A parameter as the caller sees it. Keyword ones can only be passed by name, positional ones only by place. */
-export interface Param { name: string; default?: string; kind: "any" | "keyword" | "positional" }
+export interface Param { name: string; default?: string; kind: "any" | "keyword" | "positional" | "rest" }
 
 /** The callable functions in a file's text, in order. */
 export function callablesIn(text: string): Callable[] {
@@ -100,6 +107,7 @@ function closes(text: string): number {
 /** The call offered to start from: 'parse_due(text, today)', 'TaskStore().add(title, due=None)' for a method, or
  *  'TaskStore()' for a constructor. The bare names stand for values you fill in. */
 export function callTemplate(f: Callable): string {
+  if (f.template) return f.template;
   const args = f.params.join(", ");
   if (f.className && f.name === "__init__") return `${f.className}(${args})`;
   return f.className ? `${f.className}().${f.name}(${args})` : `${f.name}(${args})`;
@@ -119,9 +127,10 @@ type Value = { type: string; repr: string | null } | null | undefined;
 
 /** A recorded value as code you could type, or undefined when its text can't be turned back into it: an object's repr, or
  *  a value cut short when it was recorded (its repr is as long as they get, or has '...' where items were left out). */
-export function valueAsCode(value: Value, reprLen = 300): string | undefined {
+export function valueAsCode(value: Value, reprLen = 300, language: Callable["language"] = "python"): string | undefined {
   const text = value?.repr;
   if (!text || text.length >= reprLen || text.includes("\n")) return undefined;
+  if (language === "javascript") return javaScriptValueAsCode(text);
   let out = "", at = 0;
   const strings = /[bB]?(?:'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*")/g;
   for (const match of [...text.matchAll(strings), null]) {
@@ -142,6 +151,25 @@ export function valueAsCode(value: Value, reprLen = 300): string | undefined {
   return out;
 }
 
+/** A recorded JavaScript value (as Node's util.inspect shows it) as code you could type: numbers, strings, true,
+ *  false, null, undefined, and arrays and plain objects of those. A class instance, a Map or a value cut short
+ *  can't be typed. */
+function javaScriptValueAsCode(text: string): string | undefined {
+  let code = "";
+  const strings = /'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*"|`(?:\\.|[^`\\])*`/g;
+  let at = 0;
+  for (const match of [...text.matchAll(strings), null]) {
+    code += text.slice(at, match ? match.index : undefined) + " ";
+    at = match ? match.index! + match[0].length : text.length;
+  }
+  if (code.includes("...") || code.includes("…") || !/^[\s\d\w.,:+\-[\]{}]*$/.test(code)) return undefined;
+  for (const word of code.matchAll(/(?<![\w.])[A-Za-z_$][\w$]*/g)) {
+    const isKey = /^\s*:/.test(code.slice(word.index! + word[0].length));
+    if (!isKey && !["true", "false", "null", "undefined", "NaN", "Infinity"].includes(word[0])) return undefined;
+  }
+  return text;
+}
+
 /** One thing to ask for: a parameter, or the object a method is called on (name 'self'). */
 export interface Question { name: string; value: string; default?: string; hint: string }
 
@@ -151,8 +179,11 @@ export function questionsFor(f: Callable, recorded: Record<string, Value> = {}, 
   if (f.className && f.receiver === "self" && f.name !== "__init__") {
     questions.push({ name: "self", value: `${f.className}()`, hint: `the ${f.className} to call it on` });
   }
+  if (f.className && f.receiver === "this") {
+    questions.push({ name: "this", value: newInstance(f), hint: `the ${f.className} to call it on` });
+  }
   for (const p of f.args) {
-    const value = valueAsCode(recorded[p.name], reprLen), seen = recorded[p.name];
+    const value = valueAsCode(recorded[p.name], reprLen, f.language), seen = recorded[p.name];
     const hint = value === undefined && seen ? `recorded as ${seen.repr ?? seen.type}, which can't be typed` : value !== undefined ? "a recorded value" : "";
     questions.push({ name: p.name, value: value ?? "", ...(p.default !== undefined ? { default: p.default } : {}), hint });
   }
@@ -165,6 +196,7 @@ export const answerProblem = (q: Question, answer: string): string | undefined =
 
 /** The call the answers make. Empty answers take the default; what follows one is passed by name, where Python allows. */
 export function callFromAnswers(f: Callable, answers: Record<string, string>): string {
+  if (isJavaScript(f)) return javaScriptCall(f, answers);
   const parts: string[] = [];
   let skipped = false;
   const given = (p: Param) => (answers[p.name] ?? "").trim();
@@ -181,6 +213,30 @@ export function callFromAnswers(f: Callable, answers: Record<string, string>): s
   if (f.name === "__init__") return `${f.className}(${args})`;
   const on = f.receiver === "self" ? (answers.self ?? "").trim() || `${f.className}()` : f.className;
   return `${/^[A-Za-z_][\w.]*(\([^()]*\))?$/.test(on) ? on : `(${on})`}.${f.name}(${args})`;
+}
+
+// the instance a TypeScript/JavaScript method is offered on: the constructor call from the CLI's template
+// ('new Cart(catalog).add(sku, qty)' gives 'new Cart(catalog)'), or 'new Cart()'
+function newInstance(f: Callable): string {
+  const suffix = `.${f.name}(${f.params.join(", ")})`;
+  return f.template?.endsWith(suffix) ? f.template.slice(0, -suffix.length) : `new ${f.className}()`;
+}
+
+// The JavaScript call the answers make: arguments go by place, so an empty answer before a given one passes
+// 'undefined' (which takes the default); a constructor is called with 'new', a method on the instance answered.
+function javaScriptCall(f: Callable, answers: Record<string, string>): string {
+  const given = f.args.map(p => (answers[p.name] ?? "").trim());
+  const last = given.reduce((at, answer, k) => answer ? k : at, -1);
+  const args = f.args.slice(0, last + 1).map((p, k) => {
+    const answer = given[k] || "undefined";
+    const text = needsBrackets(answer) ? `(${answer})` : answer;
+    return p.kind === "rest" ? `...${text}` : text;
+  }).join(", ");
+  if (!f.className) return `${f.name}(${args})`;
+  if (f.name === "constructor") return `new ${f.className}(${args})`;
+  if (f.receiver !== "this") return `${f.className}.${f.name}(${args})`;
+  const on = (answers.this ?? "").trim() || newInstance(f);
+  return `${/^[A-Za-z_$][\w$.]*$/.test(on) ? on : `(${on})`}.${f.name}(${args})`;
 }
 
 // a comma outside brackets and strings would make one answer two arguments

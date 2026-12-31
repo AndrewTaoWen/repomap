@@ -1,8 +1,9 @@
 // What the panel's two input forms ask for: a test's calls and a call's values, the project's functions and a
 // function's parameters, and running either. Kept free of the vscode API so it can be tested on its own: files, recorded
 // runs and the CLI are handed in.
-import { Callable, Question, callFromAnswers, callOutcome, callSpec, callablesIn, changedAnswers, answerProblem, questionsFor } from "./calls";
+import { Callable, Question, callFromAnswers, callOutcome, callSpec, changedAnswers, answerProblem, questionsFor } from "./calls";
 import type { CallResult, RecordedFunction, RecordedRun } from "./cli";
+import { isJavaScriptFile, isTestFile } from "./languages";
 import { Kept, callsOf, nameOf, questionsFrom, recordedAs, recordedValues } from "./prompts";
 
 /** A question from the page. Functions are named by their file, from the recording's folder, and 'Class.method'. */
@@ -20,9 +21,11 @@ export const FORM_QUESTIONS: ReadonlySet<string> = new Set<FormQuestion["type"]>
   ["testCalls", "testFields", "runTest", "callables", "functionFields", "callText", "runFunction", "functionOf"]);
 
 export interface FormSources {
-  /** The project's Python files, from the recording's folder. */
+  /** The project's source files (Python, TypeScript, JavaScript), from the recording's folder. */
   files(): Promise<string[]>;
   read(file: string): Promise<string>;
+  /** The functions in a file's text that can be called on their own ('repomap callables'). */
+  callables(file: string, text: string): Promise<Callable[]>;
   functions(): Promise<RecordedFunction[]>;
   run(test: string): Promise<RecordedRun> | undefined;
   call(spec: string): Promise<CallResult>;
@@ -36,7 +39,6 @@ export interface FormSources {
 export interface FormRun { name: string; outcome: string }
 interface Last { values: Record<string, string>; call: string }
 
-const isTestFile = (file: string) => /(^|\/)(tests?\/|test_[^/]*\.py$|[^/]*_test\.py$|conftest\.py$)/.test(file);
 const said = (error: unknown) => new Error((error as Error).message.replace(/^repomap call: /, ""));
 
 export class Forms {
@@ -90,7 +92,7 @@ export class Forms {
   private async testFields(test: string, key: string, nth: number): Promise<Kept[]> {
     const run = await this.from.run(test), call = run && callsOf(run, key)[nth - 1];
     if (!call) throw new Error(`${test} has no call ${nth} of ${key.slice(key.indexOf(":") + 1)} any more.`);
-    return questionsFrom(call.row, run.repr_len);
+    return questionsFrom(call.row, run.repr_len, isJavaScriptFile(key.slice(0, key.indexOf(":"))) ? "javascript" : "python");
   }
 
   /** Every function that can be called on its own, tested or not. */
@@ -98,7 +100,7 @@ export class Forms {
     const found: Array<{ file: string; name: string; label: string; note: string }> = [];
     for (const file of (await this.from.files()).filter(file => !isTestFile(file)).sort()) {
       const text = await this.from.read(file).catch(() => "");
-      for (const f of callablesIn(text)) found.push({ file, name: nameOf(f), label: nameOf(f), note: file });
+      for (const f of await this.from.callables(file, text).catch(() => [])) found.push({ file, name: nameOf(f), label: nameOf(f), note: file });
     }
     const times = new Map<string, number>();
     for (const f of found) times.set(f.name, (times.get(f.name) ?? 0) + 1);
@@ -106,7 +108,7 @@ export class Forms {
   }
 
   private async callable(file: string, name: string): Promise<Callable> {
-    const f = callablesIn(await this.from.read(file)).find(f => nameOf(f) === name);
+    const f = (await this.from.callables(file, await this.from.read(file))).find(f => nameOf(f) === name);
     if (!f) throw new Error(`Couldn't find ${name} in ${file} as a function you can call.`);
     return f;
   }
@@ -137,7 +139,8 @@ export class Forms {
   private async functionOf(key: string) {
     const found = (await this.from.functions()).find(f => f.key === key);
     if (!found) return null;
-    const f = callablesIn(await this.from.read(found.path).catch(() => ""))
+    const text = await this.from.read(found.path).catch(() => "");
+    const f = (await this.from.callables(found.path, text).catch(() => []))
       .find(f => recordedAs([found], found.path, f) || nameOf(f) === key.slice(key.indexOf(":") + 1));
     return f ? { file: found.path, name: nameOf(f) } : null;
   }

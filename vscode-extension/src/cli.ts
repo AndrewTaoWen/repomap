@@ -61,6 +61,32 @@ export interface CallResult {
   result: { returned?: { type: string; repr: string | null }; raised?: string };
 }
 
+/** What 'repomap callables FILE --json' prints: the file's language, the functions 'repomap call' can call on their
+ *  own (see calls.ts, Callable), and every function's lines, [start, end, name], nested ones included. */
+export interface CallablesAnswer {
+  language: "python" | "javascript";
+  file: string;
+  callables: import("./calls").Callable[];
+  functions: Array<[number, number, string]>;
+}
+
+/** The shape of child_process.execFile that runCallables needs: like Exec, but the text goes in on standard input. */
+export type ExecWithInput = (
+  file: string,
+  args: string[],
+  options: { cwd: string; maxBuffer: number },
+  done: (error: Error | null, stdout: string, stderr: string) => void,
+) => { stdin?: { end(text: string): void } | null } | void;
+
+/** Runs 'repomap callables FILE --stdin --json' with the editor's text for the file, saved or not. */
+export function runCallables(command: string, cwd: string, file: string, text: string,
+                             exec: ExecWithInput = execFile as unknown as ExecWithInput): Promise<CallablesAnswer> {
+  return new Promise((resolve, reject) => {
+    const child = runRepomapWith(command, cwd, ["callables", file, "--stdin", "--json"], exec, resolve, reject);
+    child?.stdin?.end(text);
+  });
+}
+
 /** Runs 'repomap flow ACTION [TEST] --json' in the folder that holds .repomap and returns the parsed output. The
  *  error says what to do: install repomap, point the setting at it, or record the tests first. */
 export function runFlow<T>(command: string, cwd: string, action: "tests" | "run" | "functions", test?: string,
@@ -83,22 +109,26 @@ export function runCallFrom(command: string, cwd: string, from: { test: string; 
 }
 
 function runRepomap<T>(command: string, cwd: string, rest: string[], exec: Exec): Promise<T> {
+  return new Promise((resolve, reject) => { runRepomapWith(command, cwd, rest, exec, resolve, reject); });
+}
+
+// runs the CLI and settles with its JSON, or with an error that says what to do
+function runRepomapWith<T>(command: string, cwd: string, rest: string[], exec: Exec | ExecWithInput,
+                           resolve: (value: T) => void, reject: (error: Error) => void) {
   const [program, ...first] = splitCommand(command);
   const args = [...first, ...rest];
-  return new Promise((resolve, reject) => {
-    exec(program, args, { cwd, maxBuffer: 64 * 1024 * 1024 }, (error, stdout, stderr) => {
-      if (error) {
-        const missing = (error as NodeJS.ErrnoException).code === "ENOENT";
-        reject(new Error(missing
-          ? `Couldn't find '${program}'. Install repomap (pip install repomap-tests) or set 'repomap.command'.`
-          : (stderr || error.message).trim()));
-        return;
-      }
-      try {
-        resolve(JSON.parse(stdout) as T);
-      } catch {
-        reject(new Error(`repomap printed something that isn't JSON: ${stdout.slice(0, 200)}`));
-      }
-    });
+  return (exec as ExecWithInput)(program, args, { cwd, maxBuffer: 64 * 1024 * 1024 }, (error, stdout, stderr) => {
+    if (error) {
+      const missing = (error as NodeJS.ErrnoException).code === "ENOENT";
+      reject(new Error(missing
+        ? `Couldn't find '${program}'. Install repomap (pip install repomap-tests) or set 'repomap.command'.`
+        : (stderr || error.message).trim()));
+      return;
+    }
+    try {
+      resolve(JSON.parse(stdout) as T);
+    } catch {
+      reject(new Error(`repomap printed something that isn't JSON: ${stdout.slice(0, 200)}`));
+    }
   });
 }
