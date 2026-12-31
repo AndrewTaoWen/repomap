@@ -55985,12 +55985,20 @@ var Recorder = class {
     frame.test = test;
     return frame;
   }
+  /** A step row: an action the test took through Testing Library (testing-library.mjs). A heading in call order,
+   *  with no children of its own. */
+  addStep(info) {
+    const shown = {};
+    if (info.target !== void 0) shown.target = short(info.target);
+    if (info.text !== void 0) shown.text = short(info.text);
+    this.addRow(`<step>:${info.action}`, null, info, shown);
+  }
   /** A row for something that happened without a call, such as a render React skipped. */
-  addRow(key, parentRow, info) {
+  addRow(key, parentRow, info, shown = null) {
     const test = this.test;
     if (!test || !STEPS || test.steps >= STEPS) return;
     const depth2 = parentRow === null ? 1 : test.rows[parentRow][1] + 1;
-    test.rows.push([test.rows.length, depth2, parentRow, key, null, null, null, info]);
+    test.rows.push([test.rows.length, depth2, parentRow, key, shown, null, null, info]);
     test.steps += 1;
   }
   leave(frame, value2, error) {
@@ -56579,6 +56587,128 @@ function safely(body) {
     if (process.env.REPOMAP_DEBUG) console.error("repomap: could not read a React commit:", error);
   }
 }
+
+// src/repomap/_plugin/js/testing-library.mjs
+var ELEMENT_ACTIONS = [
+  "click",
+  "dblClick",
+  "tripleClick",
+  "hover",
+  "unhover",
+  "type",
+  "clear",
+  "selectOptions",
+  "deselectOptions",
+  "upload"
+];
+var OTHER_ACTIONS = ["keyboard", "paste", "tab"];
+var LABEL_LENGTH = 40;
+function describeTarget(element) {
+  if (!element || typeof element !== "object" || typeof element.tagName !== "string") return null;
+  const cut = (text2) => {
+    const clean2 = String(text2).replace(/\s+/g, " ").trim();
+    return clean2.length > LABEL_LENGTH ? clean2.slice(0, LABEL_LENGTH - 1) + "\u2026" : clean2;
+  };
+  const aria = element.getAttribute?.("aria-label");
+  if (aria) return cut(aria);
+  const tag = element.tagName.toLowerCase();
+  if (["input", "textarea", "select"].includes(tag)) {
+    const label = element.labels?.[0];
+    if (label) {
+      const own3 = [...label.childNodes].filter((node) => node.nodeType === 3).map((node) => node.textContent).join(" ");
+      if (own3.trim()) return cut(own3);
+      return cut(label.textContent);
+    }
+    const named = element.getAttribute?.("placeholder") || element.getAttribute?.("name");
+    if (named) return cut(named);
+    return `<${tag}>`;
+  }
+  const text = element.textContent;
+  return text && text.trim() ? cut(text) : `<${tag}>`;
+}
+function stepInfo(action, args) {
+  const [first, second] = args;
+  const info = { kind: "step", action };
+  if (ELEMENT_ACTIONS.includes(action) || action.startsWith("fireEvent.")) {
+    const target = describeTarget(first);
+    if (target) info.target = target;
+    if (action === "type" && typeof second === "string") info.text = second;
+    if (action === "fireEvent.change" && second?.target && "value" in second.target) info.text = String(second.target.value);
+  } else if (typeof first === "string") {
+    info.text = first;
+  }
+  return info;
+}
+function wrapMethod(recorderNow, owner, method, action) {
+  const original = owner[method];
+  if (typeof original !== "function" || original.__repomapStep) return;
+  const wrapped = function(...args) {
+    const recorder = recorderNow();
+    if (!recorder || recorder.inStep) return original.apply(this, args);
+    recorder.addStep(stepInfo(action, args));
+    recorder.inStep = true;
+    let result;
+    try {
+      result = original.apply(this, args);
+    } catch (error) {
+      recorder.inStep = false;
+      throw error;
+    }
+    if (result && typeof result.then === "function") {
+      return result.finally(() => {
+        recorder.inStep = false;
+      });
+    }
+    recorder.inStep = false;
+    return result;
+  };
+  wrapped.__repomapStep = true;
+  owner[method] = wrapped;
+}
+function wrapUserEvent(recorderNow, api) {
+  for (const action of [...ELEMENT_ACTIONS, ...OTHER_ACTIONS]) wrapMethod(recorderNow, api, action, action);
+}
+function recordUserActions(recorderNow, { userEvent, fireEvent } = {}) {
+  if (userEvent && typeof userEvent === "object" && !userEvent.__repomapSteps) {
+    userEvent.__repomapSteps = true;
+    wrapUserEvent(recorderNow, userEvent);
+    const setup2 = userEvent.setup;
+    if (typeof setup2 === "function") {
+      userEvent.setup = function(...args) {
+        const instance = setup2.apply(this, args);
+        wrapUserEvent(recorderNow, instance);
+        const nested = instance.setup;
+        if (typeof nested === "function") {
+          instance.setup = (...more) => {
+            const inner = nested.apply(instance, more);
+            wrapUserEvent(recorderNow, inner);
+            return inner;
+          };
+        }
+        return instance;
+      };
+    }
+  }
+  if (typeof fireEvent === "function" && !fireEvent.__repomapSteps) {
+    fireEvent.__repomapSteps = true;
+    for (const name of Object.keys(fireEvent)) {
+      if (typeof fireEvent[name] === "function") wrapMethod(recorderNow, fireEvent, name, `fireEvent.${name}`);
+    }
+  }
+}
+async function recordUserActionsFromProject(recorderNow, load = (specifier) => import(specifier)) {
+  const modules = {};
+  try {
+    const loaded = await load("@testing-library/user-event");
+    modules.userEvent = loaded.default?.setup ? loaded.default : loaded.userEvent ?? loaded.default;
+  } catch {
+  }
+  try {
+    modules.fireEvent = (await load("@testing-library/react")).fireEvent;
+  } catch {
+  }
+  recordUserActions(recorderNow, modules);
+}
 export {
   GLOBAL,
   PROGRAM,
@@ -56597,6 +56727,7 @@ export {
   nodeTestReporter,
   recordNodeTests,
   recordProgram,
+  recordUserActionsFromProject,
   recordingEnvironment,
   registerLoadHook,
   repomapPlugin,

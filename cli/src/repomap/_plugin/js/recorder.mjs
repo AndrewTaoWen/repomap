@@ -194,12 +194,21 @@ export class Recorder {
     return frame;
   }
 
+  /** A step row: an action the test took through Testing Library (testing-library.mjs). A heading in call order,
+   *  with no children of its own. */
+  addStep(info) {
+    const shown = {};
+    if (info.target !== undefined) shown.target = short(info.target);
+    if (info.text !== undefined) shown.text = short(info.text);
+    this.addRow(`<step>:${info.action}`, null, info, shown);
+  }
+
   /** A row for something that happened without a call, such as a render React skipped. */
-  addRow(key, parentRow, info) {
+  addRow(key, parentRow, info, shown = null) {
     const test = this.test;
     if (!test || !STEPS || test.steps >= STEPS) return;
     const depth = parentRow === null ? 1 : test.rows[parentRow][1] + 1;
-    test.rows.push([test.rows.length, depth, parentRow, key, null, null, null, info]);
+    test.rows.push([test.rows.length, depth, parentRow, key, shown, null, null, info]);
     test.steps += 1;
   }
 

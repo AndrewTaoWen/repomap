@@ -50,7 +50,7 @@ def test_each_test_calls_the_functions_written_down_by_hand(recorded):
     """Each test's named calls, components included, are the ones expected.json lists."""
     calls = calls_of(recorded)
     for test, expected in EXPECTED.items():
-        called = {row[3] for row in calls[test]["rows"] if "<anonymous" not in row[3]}
+        called = {row[3] for row in calls[test]["rows"] if "<anonymous" not in row[3] and not row[3].startswith("<step>")}
         assert called == set(expected), test
 
 
@@ -130,3 +130,29 @@ def test_the_text_flow_view_marks_renders(recorded):
     assert "DiscountForm  render 2: props onApply changed" in text
     assert "LineItem  skipped: memo, same props" in text
     assert "CartPage.useEffect  effect" in text
+
+
+def test_clicks_and_typing_are_step_rows_before_what_they_cause(recorded):
+    """'user.type(field, "SAVE10")' and 'user.click(Apply)' become headings in call order: typing is followed by
+    DiscountForm's onChange and renders, the click by apply, applyCode and CartPage's next render."""
+    rows = flow(recorded, "tests/CartPage.test.tsx::Cart::applies a discount code")
+    steps = [row for row in rows if row.get("kind") == "step"]
+    assert [step["info"] for step in steps] == [
+        {"action": "type", "target": "Discount code", "text": "SAVE10"},
+        {"action": "click", "target": "Apply"}]
+    after_click = [row["function"].split(":")[1] for row in rows if row["seq"] > steps[1]["seq"]][:3]
+    assert after_click == ["DiscountForm.apply", "CartPage.applyCode", "parseCode"]
+
+
+def test_the_text_flow_view_shows_steps_as_headings(recorded):
+    """In a terminal, a step reads as the test would say it."""
+    text = repomap(recorded, "flow", "run", "tests/CartPage.test.tsx::Cart::applies a discount code")
+    assert ' type "SAVE10" into "Discount code"\n' in text
+    assert ' click "Apply"\n' in text
+
+
+def test_steps_are_not_counted_as_code(recorded):
+    """A step is a heading, not a function: graph metrics, which count what runs under each function, leave it out."""
+    from repomap import graph, graphmetrics
+    db = graph.connect(recorded / ".repomap" / "graph.db")
+    assert not any(unit.startswith("<step>") for unit in graphmetrics.traced_reach(db))

@@ -8,3 +8,4 @@ export { loadHook, nodeTestId, nodeTestReporter, recordNodeTests, registerLoadHo
 export { mochaRecordingHooks, mochaTestId } from "./mocha.mjs";
 export { PROGRAM, recordProgram } from "./trace.mjs";
 export { installReactHook } from "./react.mjs";
+export { recordUserActionsFromProject } from "./testing-library.mjs";

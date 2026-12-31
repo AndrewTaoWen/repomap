@@ -1532,6 +1532,9 @@ def flow(a):
     else:
         for row in result["rows"]:
             phase = "setup " if result["call_seq"] is not None and row["seq"] < result["call_seq"] else ""
+            if row.get("kind") == "step":  # a test action (click, type): a heading for the rows after it
+                print(f"{row['seq'] + 1:4} {phase}{step_heading(row['info'])}")
+                continue
             print(f"{row['seq'] + 1:4} {phase}{'  ' * row['depth']}{row['function'].split(':', 1)[1]}{step_note(row)}")
         if result["truncated"]:
             more = -(-result["steps"] // 1000) * 1000
@@ -1539,10 +1542,23 @@ def flow(a):
                   f"{len(result['rows'])}. To keep them all: repomap flow run {shlex.quote(a.test)} --steps {more}")
 
 
+def step_heading(info):
+    """'type "SAVE10" into "Discount code"', 'click "Apply"': a test action as the test's reader would say it."""
+    action = info.get("action", "step")
+    text, target = info.get("text"), info.get("target")
+    if text is not None and target is not None:
+        return f'{action} {json.dumps(text)} into {json.dumps(target)}'
+    if target is not None:
+        return f"{action} {json.dumps(target)}"
+    return f"{action} {json.dumps(text)}" if text is not None else action
+
+
 def step_note(row):
     """What a React row adds after the function name: '  render 2: state 2: null -> {...}', '  skipped: memo, same
     props', '  effect'. Plain calls add nothing."""
     kind, info = row.get("kind"), row.get("info") or {}
+    if kind == "step":
+        return ""
     if kind == "render" and info.get("skipped"):
         return f"  skipped: {info['skipped']}"
     if kind == "render":
