@@ -19,15 +19,26 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { qualifiedName } from "./naming.mjs";
 
-/** The global the rewritten code reads; a setup file puts the recorder there. Without one, the code runs as is. */
+/** The global the rewritten code reads; a setup file puts the recorder there. Without one, the code runs as is: the
+ *  stand-in hands each function body its arguments, which the body takes as parameters again. */
 export const GLOBAL = "__repomap";
-const PREAMBLE = `var ${GLOBAL} = globalThis.${GLOBAL} || { line() {}, call(k, f, n, a, body) { return body(); }, ` +
-  `callAsync(k, f, n, a, body) { return body(); } };\n`;
+const PREAMBLE = `var ${GLOBAL} = globalThis.${GLOBAL} || { line() {}, call(k, f, n, a, body) { return body(...a); }, ` +
+  `callAsync(k, f, n, a, body) { return body(...a); } };\n`;
+
+/** Whether a file is a test file, by the names repomap's Python side also skips (lang/javascript.py). */
+export function isTestFile(filename) {
+  const parts = filename.split(/[\\/]/);
+  const name = parts[parts.length - 1];
+  return name.includes(".test.") || name.includes(".spec.") || parts.includes("__tests__");
+}
 
 /** Rewrite one compiled file. 'filename' is the file the runner loaded, 'map' its source map back to the original
  *  (or null when the file is the original, as with plain JS), and 'packageRoot' the absolute path of the package
  *  folder ('/repo/src/shopkit'). Returns {code, map}, or null when the file isn't package code. */
 export function instrument(code, { filename, map = null, packageRoot }) {
+  // test files inside the package (src/x.test.ts, src/__tests__/) are the tests, not code they test
+  if (isTestFile(filename)) return null;
+
   const base = path.dirname(path.resolve(packageRoot));
   const root = path.resolve(packageRoot) + path.sep;
   const traced = map ? new TraceMap(map) : null;

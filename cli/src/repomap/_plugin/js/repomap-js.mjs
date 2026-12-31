@@ -55500,9 +55500,15 @@ function enclosingClassName(path12) {
 
 // src/repomap/_plugin/js/instrument.mjs
 var GLOBAL = "__repomap";
-var PREAMBLE = `var ${GLOBAL} = globalThis.${GLOBAL} || { line() {}, call(k, f, n, a, body) { return body(); }, callAsync(k, f, n, a, body) { return body(); } };
+var PREAMBLE = `var ${GLOBAL} = globalThis.${GLOBAL} || { line() {}, call(k, f, n, a, body) { return body(...a); }, callAsync(k, f, n, a, body) { return body(...a); } };
 `;
+function isTestFile(filename) {
+  const parts = filename.split(/[\\/]/);
+  const name = parts[parts.length - 1];
+  return name.includes(".test.") || name.includes(".spec.") || parts.includes("__tests__");
+}
 function instrument(code2, { filename, map = null, packageRoot }) {
+  if (isTestFile(filename)) return null;
   const base = path7.dirname(path7.resolve(packageRoot));
   const root = path7.resolve(packageRoot) + path7.sep;
   const traced = map ? new TraceMap(map) : null;
@@ -55668,6 +55674,13 @@ var INSPECT_OPTIONS = {
   getters: false
 };
 function typeName(value2) {
+  try {
+    return typeNameOf(value2);
+  } catch {
+    return "Object";
+  }
+}
+function typeNameOf(value2) {
   if (value2 === null) return "null";
   if (isReactElement(value2)) return "ReactElement";
   const kind = typeof value2;
@@ -55679,7 +55692,11 @@ function typeName(value2) {
 var ELEMENT_TAGS = /* @__PURE__ */ new Set(["react.element", "react.transitional.element"]);
 var PROP_LENGTH = 40;
 function isReactElement(value2) {
-  return value2 !== null && typeof value2 === "object" && typeof value2.$$typeof === "symbol" && ELEMENT_TAGS.has(value2.$$typeof.description);
+  try {
+    return value2 !== null && typeof value2 === "object" && typeof value2.$$typeof === "symbol" && ELEMENT_TAGS.has(value2.$$typeof.description);
+  } catch {
+    return false;
+  }
 }
 function componentName(type) {
   if (typeof type === "string") return type;

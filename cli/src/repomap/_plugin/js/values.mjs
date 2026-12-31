@@ -12,6 +12,15 @@ const INSPECT_OPTIONS = {
 /** The type of a value as the panel shows it: 'number', 'string', 'null', 'undefined', 'Array', 'Map', a class
  *  name such as 'Cart', or 'function'. */
 export function typeName(value) {
+  // a proxy can throw on any property read (Chai's 'expect(...)' does on names it doesn't know)
+  try {
+    return typeNameOf(value);
+  } catch {
+    return "Object";
+  }
+}
+
+function typeNameOf(value) {
   if (value === null) return "null";
   if (isReactElement(value)) return "ReactElement";
   const kind = typeof value;
@@ -28,8 +37,12 @@ const PROP_LENGTH = 40;
 
 /** True for what JSX makes: '<Button label="Buy" />' is an object whose '$$typeof' is React's element symbol. */
 export function isReactElement(value) {
-  return value !== null && typeof value === "object" && typeof value.$$typeof === "symbol" &&
-    ELEMENT_TAGS.has(value.$$typeof.description);
+  try {
+    return value !== null && typeof value === "object" && typeof value.$$typeof === "symbol" &&
+      ELEMENT_TAGS.has(value.$$typeof.description);
+  } catch {
+    return false;  // a proxy that throws on unknown property names
+  }
 }
 
 /** 'Button' for a component, 'div' for a tag, and the inner name for memo and forwardRef wrappers. */

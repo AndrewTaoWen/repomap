@@ -76,3 +76,9 @@ test("objects from another realm read the same, as Jest's test files make them",
   const store = runInNewContext("({ save: Object.assign(function mockConstructor() {}, { _isMockFunction: true }) })");
   assert.equal(short(store).repr, "{ save: ƒ mock }");
 });
+
+test("a proxy that throws on unknown property names is still named", () => {
+  // Chai's 'expect(...)' throws 'Invalid Chai property' for any name it doesn't know, '$$typeof' included
+  const strict = new Proxy({}, { get(target, name) { if (name === "$$typeof") throw new Error("Invalid property"); } });
+  assert.equal(typeName(strict), "Object");
+});

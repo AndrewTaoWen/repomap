@@ -47,10 +47,13 @@ def write_files(project, package):
     folder = project / ".repomap" / "vitest"
     folder.mkdir(parents=True, exist_ok=True)
 
-    # the setup files import the bundle next to them in the package; here they import it where it is installed
+    # the setup files import the bundle next to them in the package; here they import it where it is installed. The
+    # setup file runs inside Vite, which before Vite 6 can't load a 'file://' import, so it gets a plain path
     bundle_url = javascript.BUNDLE.as_uri()
-    for name, target in (("vitest-setup.mjs", "setup.mjs"), ("vitest-global.mjs", "global.mjs")):
-        text = (javascript.JS / name).read_text().replace('"./repomap-js.mjs"', json.dumps(bundle_url))
+    bundle_path = str(javascript.BUNDLE.resolve())
+    for name, target, where in (("vitest-setup.mjs", "setup.mjs", bundle_path),
+                                ("vitest-global.mjs", "global.mjs", bundle_url)):
+        text = (javascript.JS / name).read_text().replace('"./repomap-js.mjs"', json.dumps(where))
         (folder / target).write_text(text)
 
     # the project's own config, merged with what repomap adds
@@ -62,16 +65,20 @@ import {{ repomapPlugin }} from {json.dumps(bundle_url)};
 {load_own}
 
 const resolved = typeof own === "function" ? await own({{ command: "serve", mode: "test" }}) : own;
-export default mergeConfig(resolved, {{
+const merged = mergeConfig(resolved, {{
   plugins: [repomapPlugin({json.dumps(str(package.resolve()))})],
   test: {{
     root: {json.dumps(str(project.resolve()))},
-    setupFiles: [{json.dumps(str((folder / "setup.mjs").resolve()))}],
     globalSetup: [{json.dumps(str((folder / "global.mjs").resolve()))}],
     // 'repomap call' runs one test file in .repomap/call/, which the project's own 'include' may not reach
     ...(process.env.REPOMAP_CALL_FILE ? {{ include: [".repomap/call/repomap-call.test.*"] }} : {{}}),
   }},
 }});
+
+// repomap's setup file goes first: the project's own setup files often import its code, and code loaded before the
+// recorder is in place is never recorded
+merged.test.setupFiles = [{json.dumps(str((folder / "setup.mjs").resolve()))}, ...[resolved.test?.setupFiles ?? []].flat()];
+export default merged;
 """)
     return folder / "vitest.config.mjs"
 
