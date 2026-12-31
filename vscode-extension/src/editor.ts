@@ -2,9 +2,10 @@
 // every function you can call on its own, and, on a recorded function's 'def' line, a hover with the values its
 // first recorded call took and gave back.
 import * as vscode from "vscode";
-import { callTemplate, callablesIn } from "./calls";
+import { callTemplate } from "./calls";
 import { compiledLensTitle, compiledTwin } from "./compiled";
 import { findDefinition, functionAt, relativePath } from "./follow";
+import { LANGUAGE_IDS } from "./languages";
 import { FlowPanel } from "./panel";
 import { nameOf } from "./prompts";
 import { hoverMarkdown, testsLensTitle, testsLensTooltip } from "./values";
@@ -41,8 +42,10 @@ export class RecordedLenses implements vscode.CodeLensProvider, vscode.HoverProv
       lenses.push(new vscode.CodeLens(new vscode.Range(0, 0, 0, 0), { title: compiledLensTitle(twin), command: "",
         tooltip: `Python imports ${twin}, built from this file. Rebuild it (for example 'pip install -e .') after editing.` }));
     }
-    if (file) {  // any top-level function or method can be called with values you choose, tested or not
-      for (const f of callablesIn(document.getText()).filter(f => !f.name.startsWith("test_"))) {  // not the tests themselves
+    const root = this.root(document.uri.fsPath);
+    if (file && root) {  // any top-level function or method can be called with values you choose, tested or not
+      const callables = (await this.panel.fileCallables(root, file, document.getText()).catch(() => undefined))?.callables ?? [];
+      for (const f of callables.filter(f => !f.name.startsWith("test_"))) {  // not the tests themselves
         const range = new vscode.Range(f.line, 0, f.line, 0);
         lenses.push(new vscode.CodeLens(range, { title: "run with values…", command: CALL_WITH_VALUES, arguments: [file, nameOf(f)],
           tooltip: "Call this function with values you choose, and follow the call in the Flow panel" }));
@@ -80,15 +83,23 @@ export async function pickTest(panel: FlowPanel, key: string, tests: string[]): 
 /** The command: the function the cursor is in, or one picked from the file. */
 export async function runWithValuesHere(panel: FlowPanel, root: string | undefined): Promise<void> {
   const editor = vscode.window.activeTextEditor;
-  const file = root && editor?.document.languageId === "python" ? relativePath(root, editor.document.uri.fsPath) : undefined;
-  if (!editor || !file) {
-    vscode.window.showWarningMessage("repomap: open a Python file of the recorded project first.");
+  const file = root && editor && LANGUAGE_IDS.includes(editor.document.languageId) ? relativePath(root, editor.document.uri.fsPath) : undefined;
+  if (!editor || !root || !file) {
+    vscode.window.showWarningMessage("repomap: open a Python, TypeScript or JavaScript file of the recorded project first.");
     return;
   }
   const text = editor.document.getText(), line = editor.selection.active.line;
-  const functions = callablesIn(text).filter(f => !f.name.startsWith("test_"));
+  let functions;
+  try {
+    functions = (await panel.fileCallables(root, file, text)).callables.filter(f => !f.name.startsWith("test_"));
+  } catch (error) {
+    vscode.window.showWarningMessage(`repomap: ${(error as Error).message}`);
+    return;
+  }
+
+  // the function the cursor is in: its lines from the CLI, or found in the text for an older CLI's Python
   const here = functions.find(f => {
-    const found = findDefinition(text, nameOf(f), f.line);
+    const found = f.start !== undefined && f.end !== undefined ? { start: f.start - 1, end: f.end } : findDefinition(text, nameOf(f), f.line);
     return found && found.start <= line && line < found.end;
   });
   const f = here ?? (await vscode.window.showQuickPick(functions.map(f => ({ label: nameOf(f), description: callTemplate(f), f })),

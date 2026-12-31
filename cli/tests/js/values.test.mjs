@@ -1,6 +1,7 @@
 // How the JS recorder writes values down (docs/typescript-design.md, D8).
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { runInNewContext } from "node:vm";
 import { newSummary, note, short, typeName } from "../../src/repomap/_plugin/js/values.mjs";
 
 test("types are named the way a JS developer would name them", () => {
@@ -47,4 +48,31 @@ test("string flags match the Python tracer's", () => {
   assert.equal(flags.quote, 1);
   assert.equal(flags.control_char, 1);
   assert.equal(flags.empty_field, 1);
+});
+
+const ELEMENT = Symbol.for("react.transitional.element");
+
+test("React elements read like JSX, with function props by name", () => {
+  // the raw object behind '<LineItem />' is hundreds of characters of React internals; the panel shows the JSX instead
+  function LineItem() {}
+  function remove() {}
+  const memoized = { $$typeof: Symbol.for("react.memo"), type: LineItem };
+  const row = { $$typeof: ELEMENT, type: memoized, key: "A1", props: { item: { sku: "A1" }, onRemove: remove } };
+  assert.deepEqual(short(row), { type: "ReactElement", repr: `<LineItem key="A1" item={{ sku: 'A1' }} onRemove={ƒ remove} />` });
+  assert.equal(short({ $$typeof: ELEMENT, type: "p", key: null, props: { children: "Total" } }).repr, "<p>Total</p>");
+  assert.equal(short({ $$typeof: ELEMENT, type: "main", key: null, props: { children: [1, 2] } }).repr, "<main>…</main>");
+});
+
+test("functions and test doubles print as ƒ name, also inside objects", () => {
+  // a vi.fn() or jest.fn() printed in full fills the whole value with mock bookkeeping
+  const mock = Object.assign(function spy() {}, { _isMockFunction: true, mock: { calls: [] } });
+  assert.equal(short(function applyCode() {}).repr, "ƒ applyCode");
+  assert.equal(short({ save: mock, onApply: function applyCode() {} }).repr, "{ save: ƒ mock, onApply: ƒ applyCode }");
+  assert.equal(short([() => 1]).repr, "[ ƒ ]");
+});
+
+test("objects from another realm read the same, as Jest's test files make them", () => {
+  // Jest runs each test file in its own context, so '{ save: jest.fn() }' has that context's Object prototype
+  const store = runInNewContext("({ save: Object.assign(function mockConstructor() {}, { _isMockFunction: true }) })");
+  assert.equal(short(store).repr, "{ save: ƒ mock }");
 });

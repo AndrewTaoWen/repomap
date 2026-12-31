@@ -31,7 +31,8 @@ const argsOf = (row: Row) => Object.entries(row.args || {}).filter(([name]) => !
 
 /** The calls of a function in a test, to pick one from: its values, and what came back. */
 export function callsOf(run: RecordedRun, key: string): Array<{ nth: number; label: string; description: string; row: Row }> {
-  return run.rows.filter(row => row.function === key).map((row, k) => ({
+  // a render React skipped (memo) has a row but ran nothing, so it isn't a call that can be made again
+  return run.rows.filter(row => row.function === key && !row.info?.skipped).map((row, k) => ({
     nth: k + 1, row,
     label: `${k + 1}. (${argsOf(row).map(([name, value]) => `${name}=${clip(showValue(value), 40)}`).join(", ")})`,
     description: clip(row.raised ? `raised ${row.raised}` : `returned ${showValue(row.ret)}`, 60),
@@ -40,9 +41,9 @@ export function callsOf(run: RecordedRun, key: string): Array<{ nth: number; lab
 
 /** What to ask for, to make a recorded call again with other values: each argument, holding its recorded value when that
  *  can be typed. An empty answer keeps the test's own value. */
-export function questionsFrom(row: Row, reprLen?: number): Kept[] {
+export function questionsFrom(row: Row, reprLen?: number, language: Callable["language"] = "python"): Kept[] {
   return argsOf(row).map(([name, value]) => {
-    const code = valueAsCode(value, reprLen);
+    const code = valueAsCode(value, reprLen, language);
     return { name, value: code ?? "", default: "", keep: clip(showValue(value), 60) || "its value",
       hint: code === undefined ? "the test's own value can't be typed, but can be kept" : "the test's value" };
   });

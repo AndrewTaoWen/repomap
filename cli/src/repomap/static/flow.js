@@ -63,18 +63,44 @@
   }
 
   function flowSteps(run) {
-    // keep the calls worth following; a dropped call's children hang off its nearest kept caller
+    // keep the calls worth following; a dropped call's children hang off its nearest kept caller. React recordings
+    // add rows of other kinds: a render (kind 'render', with its count and why), an effect, and the test's actions
+    // (kind 'step': 'click "Apply"'), which are headings rather than calls: the next kept call carries the action as
+    // 'action', and every call after it until the next action as 'during'
     const rows = run.rows, keep = new Map(), skipped = new Set(), steps = [];
+    let action = null, during = null;
     rows.forEach((r, k) => {
+      if (r.kind === "step") { action = r.info || {}; during = action; skipped.add(k); return; }
       const unit = unitOf(r.function), parent = r.parent_seq === null || r.parent_seq === undefined ? null : r.parent_seq;
       const parentStep = parent === null ? null : keep.get(parent) ?? null;
-      const inModule = parent !== null && keep.get(parent) === undefined && rows[parent] && skipped.has(parent);
+      const inModule = parent !== null && keep.get(parent) === undefined && rows[parent] && skipped.has(parent) && rows[parent].kind !== "step";
       if (unit.endsWith(":<module level>") || inModule) { skipped.add(k); return; }
-      if (parentStep !== null && steps[parentStep].unit === unit) { keep.set(k, parentStep); return; }  // nested code
+      if (parentStep !== null && steps[parentStep].unit === unit && !r.kind) { keep.set(k, parentStep); return; }  // nested code
       keep.set(k, steps.length);
-      steps.push({unit, r, parent: parentStep, row: k, phase: rowPhase(run, k)});
+      const step = {unit, r, parent: parentStep, row: k, phase: rowPhase(run, k)};
+      if (r.kind) { step.kind = r.kind; step.info = r.info || {}; }
+      if (action) { step.action = action; action = null; }
+      if (during) step.during = during;
+      steps.push(step);
     });
     return steps;
+  }
+
+  // a test action as the test reads: 'type "SAVE10" into "Discount code"', 'click "Apply"'
+  function actionText(info) {
+    const quote = text => JSON.stringify(String(text));
+    if (info.text !== undefined && info.target !== undefined) return `${info.action} ${quote(info.text)} into ${quote(info.target)}`;
+    if (info.target !== undefined) return `${info.action} ${quote(info.target)}`;
+    return info.text !== undefined ? `${info.action} ${quote(info.text)}` : String(info.action || "step");
+  }
+
+  // what a React row adds beside its name: 'render 2: props onApply changed', 'skipped: memo, same props', 'effect'
+  function kindNote(st) {
+    if (!st.kind) return "";
+    const info = st.info || {};
+    if (st.kind === "render" && info.skipped) return `skipped: ${info.skipped}`;
+    if (st.kind === "render") return `render ${info.render || 1}${info.why && info.why.length ? ": " + info.why.join("; ") : ""}`;
+    return st.kind;
   }
 
   function flowLayout(steps, test) {
@@ -433,7 +459,10 @@
         const indent = "&nbsp;&nbsp;".repeat(Math.min(depthOf(steps, k) - 1, 12)), args = flowArgs(st.r.args);
         const out = st.r.raised ? `<span class="x">raised ${esc(clip(st.r.raised, 140))}</span>` : `<span class="r">${esc(clip(tidy(showVal(st.r.ret)), 140))}</span>`;
         const full = `${nodes.get(st.unit).label}(${args}) → ${st.r.raised ? "raised " + st.r.raised : tidy(showVal(st.r.ret))}`;
-        return `<li data-k="${k}"${st.phase !== "test" ? ` class="setup" data-phase="${st.phase}"` : ""} title="${esc(full)}"><button class="flx" data-x="${k}" aria-expanded="false" aria-label="Show the whole values of call ${k + 1}">▸</button><span class="i">${k + 1}</span><span class="ln">${indent}<span class="fn">${esc(nodes.get(st.unit).label)}</span>(<span class="a">${esc(clip(args, 140))}</span>) → ${out}</span><div class="flfull" hidden></div></li>`;
+        const heading = st.action ? `<li class="flaction" role="presentation">${esc(actionText(st.action))}</li>` : "";
+        const note = kindNote(st), skippedRender = st.kind === "render" && st.info.skipped;
+        const call = skippedRender ? "" : `(<span class="a">${esc(clip(args, 140))}</span>) → ${out}`;
+        return `${heading}<li data-k="${k}"${st.phase !== "test" ? ` class="setup" data-phase="${st.phase}"` : ""} title="${esc(note ? `${nodes.get(st.unit).label} ${note}` : full)}"><button class="flx" data-x="${k}" aria-expanded="false" aria-label="Show the whole values of call ${k + 1}">▸</button><span class="i">${k + 1}</span><span class="ln">${indent}<span class="fn">${esc(nodes.get(st.unit).label)}</span>${note ? ` <span class="kind">${esc(clip(note, 140))}</span>` : ""}${call}</span><div class="flfull" hidden></div></li>`;
       }).join("");
     }
 
@@ -458,9 +487,14 @@
       const caller = cur.parent === null ? FL.cache.nodes.get("test").label : FL.cache.nodes.get(steps[cur.parent].unit).label;
       const args = Object.entries(cur.r.args || {}).filter(([name]) => name !== ".0")
         .map(([name, v]) => `<div class="fv"><span class="fk">${esc(name)}</span>${valueHtml(v)}</div>`).join("");
-      el.step.innerHTML = `<div class="call">${esc(caller)} → <b>${esc(FL.cache.nodes.get(cur.unit).label)}</b></div>
-        <div class="fvs"><div class="fh">went in</div>${args || '<div class="fv note">nothing</div>'}
-        <div class="fh">${cur.r.raised ? "raised" : "came back"}</div>${cur.r.raised ? `<div class="fv"><span class="val err">${esc(cur.r.raised)}</span></div>` : `<div class="fv">${valueHtml(cur.r.ret)}</div>`}</div>
+      // React rows: a render's props went in and it rendered what came back; its state and why are listed too
+      const isRender = cur.kind === "render", note = kindNote(cur);
+      const state = isRender && cur.info.state ? cur.info.state.map((v, i) => `<div class="fv"><span class="fk">state ${i + 1}</span>${valueHtml(v)}</div>`).join("") : "";
+      const values = isRender && cur.info.skipped ? "" : `<div class="fvs"><div class="fh">${isRender ? "props" : "went in"}</div>${args || '<div class="fv note">nothing</div>'}
+        ${state ? `<div class="fh">state</div>${state}` : ""}
+        <div class="fh">${cur.r.raised ? "raised" : isRender ? "rendered" : "came back"}</div>${cur.r.raised ? `<div class="fv"><span class="val err">${esc(cur.r.raised)}</span></div>` : `<div class="fv">${valueHtml(cur.r.ret)}</div>`}</div>`;
+      el.step.innerHTML = `${cur.during ? `<div class="note">during <b>${esc(actionText(cur.during))}</b></div>` : ""}<div class="call">${esc(caller)} → <b>${esc(FL.cache.nodes.get(cur.unit).label)}</b>${note ? ` <span class="kind">${esc(note)}</span>` : ""}</div>
+        ${values}
         <div class="note mono">${esc(cur.unit)}</div>`;
       for (const li of el.steps.children) li.classList.toggle("on", +li.dataset.k === step);
       const on = el.steps.querySelector("li.on");
@@ -511,7 +545,7 @@
       const toggle = e.target.closest(".flx");
       if (toggle) { expand(toggle.closest("li"), toggle.getAttribute("aria-expanded") !== "true"); return; }
       if (e.target.closest(".flfull")) return;
-      const li = e.target.closest("li"); if (li) { stop(); FL.step = +li.dataset.k; host.rerender(); }
+      const li = e.target.closest("li"); if (li && li.dataset.k !== undefined) { stop(); FL.step = +li.dataset.k; host.rerender(); }
     });
     function expand(li, open) {
       const st = FL.cache.steps[+li.dataset.k], box = li.querySelector(".flfull"), toggle = li.querySelector(".flx");
@@ -528,6 +562,6 @@
       get current() { return FL.cache && FL.cache.steps.length ? FL.cache.steps[Math.min(FL.step, FL.cache.steps.length - 1)].unit : null; }};
   }
 
-  window.RepomapFlow = {create, legend, cutNotice, flowSteps, flowLayout, splitItems, valueHtml,
+  window.RepomapFlow = {create, legend, cutNotice, flowSteps, flowLayout, splitItems, valueHtml, actionText, kindNote,
     util: {esc, file, qual, short, pageKey, unitOf, showVal, tidy, clip, reduceMotion, combo, createMenu, shortTest}};
 })();

@@ -15,16 +15,16 @@ The extension shows a recording made by the repomap command line tool:
    ```
    pip install repomap-tests pytest
    ```
-4. Record your tests once. repomap runs them and saves what each one called to `.repomap/`:
+4. Record your tests once. repomap saves what each one called to `.repomap/`:
    ```
    repomap record
    ```
-   First it checks, without running anything, that pytest finds your tests. Then it uses the package your tests import (`src/mypkg` or `mypkg`) and says which. If they import several, pass one: `repomap record --package src/mypkg`.
+   It first checks that pytest finds your tests, without running anything. Then it uses the package your tests import (`src/mypkg` or `mypkg`) and says which. If several, pass one: `repomap record --package src/mypkg`.
 5. Open that folder in VS Code, or any folder above it. Lenses appear above each tested function.
 
 It finds `.repomap/` up to 4 folders down, and uses your project's `.venv` or `venv` repomap.
 
-Needs VS Code 1.94+ and Python 3.12+. Also on Open VSX.
+Needs VS Code 1.94+ and Python 3.12+. TypeScript and JavaScript work too. Also on Open VSX.
 
 ## What you get
 

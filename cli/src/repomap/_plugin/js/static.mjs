@@ -13,6 +13,7 @@
 import ts from "typescript";
 import { readdirSync, statSync } from "node:fs";
 import path from "node:path";
+import { isHookName, WRAPPERS } from "./naming.mjs";
 
 const SOURCE = /\.(ts|tsx|mts|cts|js|jsx|mjs|cjs)$/;
 const NOT_SOURCE_FOLDERS = new Set(["node_modules", "dist", "build", "coverage", "__tests__", ".repomap"]);
@@ -126,6 +127,16 @@ export function extractStatic(packageRoot, only = null) {
         if (target && inPackage(target.getSourceFile().fileName)) arrows.add([owner, keyOf(target), "calls"]);
       }
 
+      // React: '<LineItem item={item} />' inside a component is a 'renders' arrow to LineItem
+      if (ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) {
+        const target = componentTarget(checker, node.tagName);
+        // a tag inside a nameless callback ('items.map(item => <LineItem />)') is rendered by the component around it
+        const renderer = owner?.replace(/(\.<anonymous:\d+>)+$/, "");
+        if (target && renderer && inPackage(target.getSourceFile().fileName)) {
+          arrows.add([renderer, keyOf(target), "renders"]);
+        }
+      }
+
       ts.forEachChild(node, child => visit(child, nextOwner, nextParent));
     };
     ts.forEachChild(sourceFile, child => visit(child, `${rel}:${MODULE_LEVEL}`, rel));
@@ -158,9 +169,124 @@ export function readSources(sources) {
     // the first syntax error, as Python's 'compile' reports one
     const first = sourceFile.parseDiagnostics?.[0];
     const error = first ? [lineOf(first.start ?? 0), ts.flattenDiagnosticMessageText(first.messageText, " ")] : null;
-    read[fileName] = { functions, error };
+    read[fileName] = { functions, error, callables: callablesIn(sourceFile) };
   }
   return read;
+}
+
+// ---------- what 'repomap call' can call (decision D11: the editor asks the CLI) ----------
+
+/** The functions in a file that can be called on their own, with the call to offer for each: top-level functions
+ *  and stored arrows, and the constructors, methods and static methods of top-level classes. Each is
+ *  {name, className?, line (0-based), start, end (1-based), args: [{name, default?, kind}], receiver, params,
+ *  template}. 'receiver' is "this" for a method called on an instance, else "". Private and '#' members, getters and
+ *  setters are left out. */
+function callablesIn(sourceFile) {
+  const found = [];
+  const lineOf = position => sourceFile.getLineAndCharacterOfPosition(position).line;
+  const add = (node, name, fields) => {
+    const args = node.parameters.filter(param => !(ts.isIdentifier(param.name) && param.name.text === "this"))
+      .map((param, index) => parameterOf(param, index, sourceFile));
+    const params = args.map(arg => (arg.kind === "rest" ? `...${arg.name}` : arg.name));
+    const start = lineOf(node.getStart(sourceFile));
+    found.push({ name, ...fields, line: start, start: start + 1, end: lineOf(node.end) + 1, args, params });
+  };
+
+  for (const statement of sourceFile.statements) {
+    if (ts.isFunctionDeclaration(statement) && statement.body && statement.name) {
+      add(statement, statement.name.text, { receiver: "" });
+    } else if (ts.isVariableStatement(statement)) {
+      for (const declaration of statement.declarationList.declarations) {
+        let value = declaration.initializer && unwrap(declaration.initializer);
+        // 'const Row = memo((props) => ...)': the component inside
+        while (value && ts.isCallExpression(value) && WRAPPERS.has(calleeName(value.expression)) && value.arguments[0]) {
+          value = unwrap(value.arguments[0]);
+        }
+        if (ts.isIdentifier(declaration.name) && value && (ts.isArrowFunction(value) || ts.isFunctionExpression(value))) {
+          add(value, declaration.name.text, { receiver: "" });
+        }
+      }
+    } else if (ts.isClassDeclaration(statement) && statement.name) {
+      const owner = statement.name.text;
+      const constructor = statement.members.find(member => ts.isConstructorDeclaration(member) && member.body);
+      const made = constructor ? found.length : -1;
+      if (constructor) add(constructor, "constructor", { className: owner, receiver: "" });
+      const construct = `new ${owner}(${made >= 0 ? found[made].params.join(", ") : ""})`;
+      for (const member of statement.members) {
+        if (!ts.isMethodDeclaration(member) || !member.body || ts.isPrivateIdentifier(member.name)) continue;
+        const modifiers = ts.getModifiers?.(member) ?? member.modifiers ?? [];
+        if (modifiers.some(modifier => modifier.kind === ts.SyntaxKind.PrivateKeyword ||
+                                       modifier.kind === ts.SyntaxKind.ProtectedKeyword)) continue;
+        const name = propertyName(member.name);
+        if (!name) continue;
+        const isStatic = modifiers.some(modifier => modifier.kind === ts.SyntaxKind.StaticKeyword);
+        add(member, name, { className: owner, receiver: isStatic ? "" : "this", construct });
+      }
+    }
+  }
+
+  // React components in .tsx and .jsx files are rendered with props rather than called: '<Row item={item} />'
+  if (/\.[tj]sx$/.test(sourceFile.fileName)) {
+    for (const callable of found) asComponent(callable, sourceFile);
+  }
+
+  for (const callable of found) {
+    if (callable.component) continue;
+    const args = callable.params.join(", ");
+    if (callable.name === "constructor") callable.template = `new ${callable.className}(${args})`;
+    else if (callable.receiver === "this") callable.template = `${callable.construct}.${callable.name}(${args})`;
+    else callable.template = `${callable.className ? callable.className + "." : ""}${callable.name}(${args})`;
+    delete callable.construct;
+  }
+  return found;
+}
+
+/** Make a callable a component when it looks like one: a capitalised top-level function whose one parameter is its
+ *  props, destructured ('{ item, onRemove }') or not ('props'). Its args become the props by name, and its template
+ *  the JSX that renders it. */
+function asComponent(callable, sourceFile) {
+  if (callable.className || !/^[A-Z]/.test(callable.name) || callable.args.length > 1) return;
+  const node = findFunctionAt(sourceFile, callable.line);
+  const param = node?.parameters?.[0];
+  if (param && !ts.isObjectBindingPattern(param.name) && !ts.isIdentifier(param.name)) return;
+
+  const props = param && ts.isObjectBindingPattern(param.name)
+    ? param.name.elements.filter(element => !element.dotDotDotToken).map(element => {
+        const name = element.propertyName ? propertyName(element.propertyName) : element.name.getText(sourceFile);
+        const prop = { name, kind: "prop" };
+        if (element.initializer) prop.default = element.initializer.getText(sourceFile);
+        return prop;
+      })
+    : [];
+  callable.component = true;
+  callable.args = props;
+  callable.params = props.map(prop => prop.name);
+  callable.template = `<${callable.name}${props.map(prop => ` ${prop.name}={${prop.name}}`).join("")} />`;
+}
+
+/** The function that starts on a 0-based line: a declaration, or the function stored in a variable. */
+function findFunctionAt(sourceFile, line) {
+  let found = null;
+  const visit = node => {
+    if (found) return;
+    if (isFunctionLike(node) && sourceFile.getLineAndCharacterOfPosition(node.getStart(sourceFile)).line === line) {
+      found = node;
+      return;
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(sourceFile);
+  return found;
+}
+
+/** A parameter as the caller sees it: its name ('arg1' for a destructured one), its default as written ('1',
+ *  'undefined' for an optional one), and whether it gathers the rest of the arguments. */
+function parameterOf(param, index, sourceFile) {
+  const name = ts.isIdentifier(param.name) ? param.name.text : `arg${index + 1}`;
+  const kind = param.dotDotDotToken ? "rest" : "any";
+  if (param.initializer) return { name, default: param.initializer.getText(sourceFile), kind };
+  if (param.questionToken) return { name, default: "undefined", kind };
+  return { name, kind };
 }
 
 /** How TypeScript should parse a file, from its extension: JSX is only allowed in .tsx and .jsx files. */
@@ -198,6 +324,24 @@ function callTarget(checker, call) {
     if (!ts.isNewExpression(call)) return null;
     return declaration.members.find(member => ts.isConstructorDeclaration(member) && member.body) ?? declaration;
   }
+  return isFunctionLike(declaration) && declaration.body ? declaration : null;
+}
+
+/** The component a JSX tag names: a function or class component, also through 'memo(...)' and 'forwardRef(...)'.
+ *  Lower-case tags ('div') are HTML elements, not components. */
+function componentTarget(checker, tagName) {
+  const name = ts.isPropertyAccessExpression(tagName) ? tagName.name.text : ts.isIdentifier(tagName) ? tagName.text : "";
+  if (!/^[A-Z]/.test(name)) return null;
+  let declaration = declarationOf(checker, tagName);
+  if (declaration && ts.isVariableDeclaration(declaration)) declaration = declaration.initializer && unwrap(declaration.initializer);
+
+  // 'memo(forwardRef(function Row() {...}))': the component is the innermost function
+  while (declaration && ts.isCallExpression(declaration) && WRAPPERS.has(calleeName(declaration.expression)) &&
+         declaration.arguments[0]) {
+    declaration = unwrap(declaration.arguments[0]);
+  }
+  if (!declaration) return null;
+  if (ts.isClassLike(declaration)) return declaration;
   return isFunctionLike(declaration) && declaration.body ? declaration : null;
 }
 
@@ -258,6 +402,53 @@ function ownName(node) {
     if (ts.isPropertyAccessExpression(parent.left)) return parent.left.name.text;
   }
   if (ts.isExportAssignment(parent)) return "default";
+
+  // React: a hook's callback is named after the hook, and a component wrapped in memo or forwardRef after its variable
+  if (ts.isCallExpression(parent) && parent.arguments[0] === self) {
+    const callee = calleeName(parent.expression);
+    if (isHookName(callee)) return hookCallbackName(node, parent, callee);
+    if (WRAPPERS.has(callee)) return wrappedComponentName(parent);
+  }
+  return null;
+}
+
+/** 'useEffect' for 'useEffect', 'React.useEffect' and the like. */
+function calleeName(expression) {
+  if (ts.isIdentifier(expression)) return expression.text;
+  if (ts.isPropertyAccessExpression(expression)) return expression.name.text;
+  return null;
+}
+
+/** 'useEffect', or 'useEffect:14' when the function around it calls the same hook with a callback more than once. */
+function hookCallbackName(node, call, hook) {
+  let around = call.parent;
+  while (around && !isFunctionLike(around)) around = around.parent;
+  if (!around) return hook;
+
+  let callbacks = 0;
+  const visit = child => {
+    if (isFunctionLike(child)) return;  // hooks are only called at a component's top level
+    if (ts.isCallExpression(child) && calleeName(child.expression) === hook && child.arguments[0] &&
+        (ts.isArrowFunction(child.arguments[0]) || ts.isFunctionExpression(child.arguments[0]))) {
+      callbacks += 1;
+    }
+    ts.forEachChild(child, visit);
+  };
+  ts.forEachChild(around.body ?? around, visit);
+  if (callbacks < 2) return hook;
+
+  const sourceFile = node.getSourceFile();
+  return `${hook}:${sourceFile.getLineAndCharacterOfPosition(node.getStart(sourceFile)).line + 1}`;
+}
+
+/** The variable a 'memo(...)' or 'forwardRef(...)' call is stored in, looking through 'memo(forwardRef(...))'. */
+function wrappedComponentName(call) {
+  let [holder, self] = outerParent(call);
+  while (holder && ts.isCallExpression(holder) && holder.arguments[0] === self && WRAPPERS.has(calleeName(holder.expression))) {
+    [holder, self] = outerParent(holder);
+  }
+  if (holder && ts.isVariableDeclaration(holder) && ts.isIdentifier(holder.name)) return holder.name.text;
+  if (holder && ts.isExportAssignment(holder)) return "default";
   return null;
 }
 

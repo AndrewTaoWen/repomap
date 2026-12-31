@@ -1,0 +1,121 @@
+{
+ "about": "Which named functions each test runs, written by hand from reading the code, so a recording of this example can be checked against it. Keys follow docs/typescript-design.md D4 (test names) and D6 (function names). Left out on purpose: code that runs when a file is imported ('<module>') and nameless callbacks such as the sort and map arrows inside 'receipt'.",
+ "tests": {
+  "tests/cart.test.ts::Cart::item count": [
+   "shopkit/cart.ts:Cart.add",
+   "shopkit/cart.ts:Cart.constructor",
+   "shopkit/cart.ts:Cart.itemCount",
+   "shopkit/catalog.ts:Catalog.add",
+   "shopkit/catalog.ts:Catalog.has"
+  ],
+  "tests/cart.test.ts::Cart::subtotal": [
+   "shopkit/cart.ts:Cart.add",
+   "shopkit/cart.ts:Cart.constructor",
+   "shopkit/cart.ts:Cart.subtotal",
+   "shopkit/catalog.ts:Catalog.add",
+   "shopkit/catalog.ts:Catalog.has",
+   "shopkit/catalog.ts:Catalog.priceOf"
+  ],
+  "tests/cart.test.ts::Cart::unknown sku": [
+   "shopkit/cart.ts:Cart.add",
+   "shopkit/cart.ts:Cart.constructor",
+   "shopkit/catalog.ts:Catalog.add",
+   "shopkit/catalog.ts:Catalog.has"
+  ],
+  "tests/catalog.test.ts::add and price": [
+   "shopkit/catalog.ts:Catalog.add",
+   "shopkit/catalog.ts:Catalog.priceOf"
+  ],
+  "tests/catalog.test.ts::negative price rejected": [
+   "shopkit/catalog.ts:Catalog.add"
+  ],
+  "tests/catalog.test.ts::unknown product": [
+   "shopkit/catalog.ts:Catalog.priceOf"
+  ],
+  "tests/checkout.test.ts::total with tax": [
+   "shopkit/cart.ts:Cart.add",
+   "shopkit/cart.ts:Cart.constructor",
+   "shopkit/cart.ts:Cart.itemCount",
+   "shopkit/cart.ts:Cart.subtotal",
+   "shopkit/catalog.ts:Catalog.add",
+   "shopkit/catalog.ts:Catalog.has",
+   "shopkit/catalog.ts:Catalog.priceOf",
+   "shopkit/checkout.ts:total",
+   "shopkit/discounts.ts:applyCoupon",
+   "shopkit/discounts.ts:bulkDiscount",
+   "shopkit/money.ts:roundCents",
+   "shopkit/tax.ts:taxFor"
+  ],
+  "tests/checkout.test.ts::total no tax region": [
+   "shopkit/cart.ts:Cart.add",
+   "shopkit/cart.ts:Cart.constructor",
+   "shopkit/cart.ts:Cart.itemCount",
+   "shopkit/cart.ts:Cart.subtotal",
+   "shopkit/catalog.ts:Catalog.add",
+   "shopkit/catalog.ts:Catalog.has",
+   "shopkit/catalog.ts:Catalog.priceOf",
+   "shopkit/checkout.ts:total",
+   "shopkit/discounts.ts:applyCoupon",
+   "shopkit/discounts.ts:bulkDiscount",
+   "shopkit/money.ts:roundCents",
+   "shopkit/tax.ts:taxFor"
+  ],
+  "tests/checkout.test.ts::total with coupon": [
+   "shopkit/cart.ts:Cart.add",
+   "shopkit/cart.ts:Cart.constructor",
+   "shopkit/cart.ts:Cart.itemCount",
+   "shopkit/cart.ts:Cart.subtotal",
+   "shopkit/catalog.ts:Catalog.add",
+   "shopkit/catalog.ts:Catalog.has",
+   "shopkit/catalog.ts:Catalog.priceOf",
+   "shopkit/checkout.ts:total",
+   "shopkit/discounts.ts:applyCoupon",
+   "shopkit/discounts.ts:bulkDiscount",
+   "shopkit/money.ts:roundCents",
+   "shopkit/tax.ts:taxFor"
+  ],
+  "tests/checkout.test.ts::receipt": [
+   "shopkit/cart.ts:Cart.add",
+   "shopkit/cart.ts:Cart.constructor",
+   "shopkit/cart.ts:Cart.itemCount",
+   "shopkit/cart.ts:Cart.subtotal",
+   "shopkit/catalog.ts:Catalog.add",
+   "shopkit/catalog.ts:Catalog.has",
+   "shopkit/catalog.ts:Catalog.priceOf",
+   "shopkit/checkout.ts:receipt",
+   "shopkit/checkout.ts:total",
+   "shopkit/discounts.ts:applyCoupon",
+   "shopkit/discounts.ts:bulkDiscount",
+   "shopkit/money.ts:formatPrice",
+   "shopkit/money.ts:roundCents",
+   "shopkit/tax.ts:taxFor"
+  ],
+  "tests/discounts.test.ts::coupon": [
+   "shopkit/discounts.ts:applyCoupon"
+  ],
+  "tests/discounts.test.ts::no coupon": [
+   "shopkit/discounts.ts:applyCoupon"
+  ],
+  "tests/discounts.test.ts::bad coupon": [
+   "shopkit/discounts.ts:applyCoupon"
+  ],
+  "tests/discounts.test.ts::bulk threshold": [
+   "shopkit/discounts.ts:bulkDiscount"
+  ],
+  "tests/money.test.ts::round half up": [
+   "shopkit/money.ts:roundCents"
+  ],
+  "tests/money.test.ts::round already exact": [
+   "shopkit/money.ts:roundCents"
+  ],
+  "tests/money.test.ts::format usd": [
+   "shopkit/money.ts:formatPrice"
+  ],
+  "tests/money.test.ts::format eur": [
+   "shopkit/money.ts:formatPrice"
+  ]
+ },
+ "never_run": [
+  "shopkit/export.ts:toCsv"
+ ]
+}

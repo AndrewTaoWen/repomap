@@ -11,9 +11,21 @@ saves the calls in .repomap/runs.json under 'call::MODULE:EXPR'. Runs are kept a
 count as tests for impact, test picking, lenses or metrics, and recording or updating the graph leaves them alone.
 Calling the same expression again replaces its run.
 
+In a TypeScript/JavaScript project, 'repomap trace -- node script.js' (or '-- npx tsx script.ts') runs the Node program
+with repomap's recorder loaded after the project's own loader, and saves it the same way.
+
 'repomap trace -- CMD' runs a Python script ('python x.py ...', or just 'x.py ...'), a module ('python -m pkg ...') or an
 installed Python command (a console script such as 'flask ...') inside one traced test, with sys.argv set to CMD, and
 saves it under 'run::CMD' with its exit code and the last of its output.
+
+In a TypeScript/JavaScript project the part before ':' is the source file ('src/shop/money.ts', or just 'money'), and
+after it a JavaScript expression that can use that file's exports and the package index's. repomap writes a one-test
+file into .repomap/call/ and runs it with the project's own test runner (Vitest, Jest, Mocha or node:test), so the
+project's TypeScript settings apply (docs/typescript-design.md, D12).
+
+'repomap call --from TEST --function KEY --set NAME=EXPR' works there too. The recorder swaps the arguments when the
+test reaches that call, and each expression can use the call's own arguments ('qty=qty*5'). Unlike the Python version,
+a closure or an async function can be called this way.
 
 Like calls.json, runs.json holds the values that went in and came back. It is local data, don't commit it.
 """
@@ -134,18 +146,39 @@ def save(runs):
     RUNS.write_text(json.dumps(runs, separators=(",", ":")))
 
 
-def _record(name, source, memory, trace, fail, **details):
-    """Trace a one-test file written from source (a template that takes result_path) and save the run as name."""
+def _record(name, source, memory, trace, fail, write_test=None, refuse=None, **details):
+    """Trace a one-test file and save the run as name. The file is written from source (a template that takes
+    result_path) into a scratch folder, or by write_test(result_path), which returns the file it wrote. fail is what
+    to say when the test never ran; the runner's own error lines are added to it. refuse(result) can stop with a
+    message before anything is saved."""
     with tempfile.TemporaryDirectory() as folder:
         result_path = os.path.join(folder, "result.json")
-        test_file = Path(folder) / "test_repomap_run.py"
-        test_file.write_text(source(result_path))
-        raw = trace(memory, [str(test_file)], Path(folder) / "map.json")
+        if write_test:
+            test_file = write_test(result_path)
+        else:
+            test_file = Path(folder) / "test_repomap_run.py"
+            test_file.write_text(source(result_path))
+
+        try:
+            # a runner whose own settings would skip a file in .repomap/call/ (Jest's 'roots') is told to take it
+            extra_env = {"REPOMAP_CALL_FILE": str(Path(test_file).resolve())} if write_test else None
+            raw = trace(memory, [str(test_file)], Path(folder) / "map.json", extra_env=extra_env)
+        finally:
+            if write_test:
+                test_file.unlink(missing_ok=True)
+
         try:
             result = json.loads(Path(result_path).read_text())
         except (OSError, ValueError):  # the test never ran, e.g. the module failed to import
-            sys.exit(fail)
-    recorded = next(iter(raw.get("calls", {}).values()), None) or {"steps": 0, "truncated": False, "rows": []}
+            why = [line.strip() for line in raw.get("output", "").splitlines() if "Error" in line][-4:]
+            sys.exit("\n".join([fail, *why]) if write_test else fail)
+    if refuse:
+        refuse(result)
+
+    # the run is the one test in the file (a runner that also ran other tests doesn't change which)
+    calls = raw.get("calls", {})
+    recorded = next((value for test, value in calls.items() if Path(test.split("::")[0]).name == Path(test_file).name),
+                    next(iter(calls.values()), None)) or {"steps": 0, "truncated": False, "rows": []}
     run = dict(recorded, **details, result=result, made=time.time())
     runs = load()
     runs[name] = run
@@ -156,6 +189,8 @@ def _record(name, source, memory, trace, fail, **details):
 def command(argv, memory, trace):
     """Trace a Python command and save it as a run, like call()."""
     import shlex
+    if memory.get("language") == "javascript":
+        return command_javascript(argv, memory)
     module, script, program_argv = parse_command(argv)
     name = COMMAND_PREFIX + shlex.join(argv)
     return _record(name, lambda result_path: COMMAND_FILE.format(argv=program_argv, module=module, script=script,
@@ -164,9 +199,36 @@ def command(argv, memory, trace):
                    command=list(argv))
 
 
+def command_javascript(argv, memory):
+    """command() for a TypeScript or JavaScript project: a Node program ('node x.js', 'npx tsx x.ts'), run with
+    repomap's recorder loaded (_plugin/js/trace.mjs), saved as a run with its exit code and the last of its output."""
+    import shlex, subprocess
+    from .lang import javascript
+    with tempfile.TemporaryDirectory() as folder:
+        out, result_path = Path(folder) / "map.json", Path(folder) / "result.json"
+        cmd, env = javascript.trace_command(argv, memory, out, result_path)
+        finished = subprocess.run(cmd, env=env, capture_output=True, text=True)
+        try:
+            raw = json.loads(out.read_text())
+            result = json.loads(result_path.read_text())
+        except (OSError, ValueError):
+            sys.exit(f"repomap trace: {shlex.join(argv)} did not start.\n{(finished.stdout + finished.stderr)[-2000:]}")
+
+    result["output"] = (finished.stdout + finished.stderr)[-2000:]
+    recorded = raw.get("calls", {}).get("program") or {"steps": 0, "truncated": False, "rows": []}
+    name = COMMAND_PREFIX + shlex.join(argv)
+    run = dict(recorded, command=list(argv), result=result, made=time.time())
+    runs = load()
+    runs[name] = run
+    save(runs)
+    return dict(run, name=name)
+
+
 def call(spec, memory, trace):
     """Trace one call and save it as a run. memory gives the package, interpreter and trace options; trace is
     repomap.cli.trace. Returns the saved run with its name, the expression's result and how many calls it made."""
+    if memory.get("language") == "javascript":
+        return call_javascript(spec, memory, trace)
     module, expr = parse(spec, memory["package"])
     return _record(f"{PREFIX}{module}:{expr}",
                    lambda result_path: TEST_FILE.format(module=module, package=module.split(".")[0], expr=expr,
@@ -176,25 +238,47 @@ def call(spec, memory, trace):
                    expr=expr)
 
 
+def call_javascript(spec, memory, trace):
+    """call() for a TypeScript or JavaScript project: 'FILE:EXPRESSION', run as a one-test file in the project's own
+    test runner (decision D12), with the file's exports in scope."""
+    from .lang import javascript
+    module_file, expression = javascript.parse_call(spec, memory.get("package"))
+    module = module_file.as_posix()
+
+    def refuse(result):
+        if "invalid" in result:
+            sys.exit(f"repomap call: {expression!r} is not a JavaScript expression ({result['invalid']})")
+
+    return _record(f"{PREFIX}{module}:{expression}", None, memory, trace,
+                   f"repomap call: {module} could not be loaded in the project's test runner.",
+                   write_test=lambda result_path: javascript.call_test_file(memory, module_file, expression, result_path),
+                   refuse=refuse, spec=spec, module=module, expr=expression)
+
+
 def call_from_test(test, key, nth, sets, memory, calls, trace):
     """Re-run a recorded test up to its nth call of the function, replace the arguments in sets ("name=expression"), and
     save what that call does as a run. The arguments left alone are the test's own objects (_plugin/repomap_replay)."""
+    is_javascript = memory.get("language") == "javascript"
     if not key or ":" not in key:
-        sys.exit("repomap call --from needs --function KEY, e.g. taskboard/forms.py:parse_due")
+        sys.exit("repomap call --from needs --function KEY, e.g. " +
+                 ("shopkit/cart.ts:Cart.add" if is_javascript else "taskboard/forms.py:parse_due"))
     chosen = {}
     for item in sets:
         name, sep, expr = item.partition("=")
         if not sep or not name.strip().isidentifier():
             sys.exit(f"repomap call: --set needs NAME=EXPRESSION, not {item!r}")
-        try:
-            compile(expr.strip(), "<repomap call>", "eval")
-        except SyntaxError as error:
-            sys.exit(f"repomap call: {name.strip()}={expr.strip()} is not a Python expression ({error.msg})")
+        # a JavaScript expression is checked by the recorder, when it is worked out
+        if not is_javascript:
+            try:
+                compile(expr.strip(), "<repomap call>", "eval")
+            except SyntaxError as error:
+                sys.exit(f"repomap call: {name.strip()}={expr.strip()} is not a Python expression ({error.msg})")
         chosen[name.strip()] = expr.strip()
     recorded = calls.get(test)
     if recorded is None:
         sys.exit(f"repomap call: no recorded test {test}. See 'repomap flow tests'.")
-    seqs = [row[0] for row in recorded["rows"] if row[3] == key]
+    # a render React skipped (memo) has a row but ran nothing: it isn't a call to count
+    seqs = [row[0] for row in recorded["rows"] if row[3] == key and not (row[7:] and (row[7] or {}).get("skipped"))]
     if not 1 <= nth <= len(seqs):
         sys.exit(f"repomap call: {test} has {len(seqs)} recorded calls of {key}, so there is no call {nth}.")
     # count within the part of the test the call is in: a shared fixture may run in this test now and not when recording
@@ -203,7 +287,7 @@ def call_from_test(test, key, nth, sets, memory, calls, trace):
                             "cleanup" if teardown_seq is not None and seq >= teardown_seq else "test")
     seq = seqs[nth - 1]
     place = sum(1 for other in seqs if other <= seq and phase_of(other) == phase_of(seq))
-    module = re.sub(r"(/__init__)?\.py$", "", key.split(":")[0]).replace("/", ".")
+    module = key.split(":")[0] if is_javascript else re.sub(r"(/__init__)?\.py$", "", key.split(":")[0]).replace("/", ".")
     short_name = key.split(":", 1)[1]
     with tempfile.TemporaryDirectory() as folder:
         out = os.path.join(folder, "result.json")
@@ -213,7 +297,9 @@ def call_from_test(test, key, nth, sets, memory, calls, trace):
         try:
             result = json.loads(Path(out).read_text())
         except (OSError, ValueError):
-            why = "\n".join(line for line in raw["output"].splitlines() if line.startswith(("E  ", "ERROR")))[-1000:]
+            error_line = (lambda line: "Error" in line and "ReplayStop" not in line) if is_javascript else \
+                (lambda line: line.startswith(("E  ", "ERROR")))
+            why = "\n".join(line.strip() for line in raw["output"].splitlines() if error_line(line))[-1000:]
             sys.exit(f"repomap call: {test} no longer reaches call {nth} of {short_name}." + (f"\n{why}" if why else ""))
     if "refused" in result:
         sys.exit(f"repomap call: can't call {short_name} from {test}: {result['refused']}.")
@@ -232,8 +318,14 @@ def replay(name):
     run = load().get(name)
     if run is None:
         return None
-    rows = [dict(seq=seq, depth=depth, parent_seq=parent, function=function, args=args, ret=ret, raised=raised)
-            for seq, depth, parent, function, args, ret, raised in run["rows"]]
+    rows = []
+    for seq, depth, parent, function, args, ret, raised, *extra in run["rows"]:
+        row = dict(seq=seq, depth=depth, parent_seq=parent, function=function, args=args, ret=ret, raised=raised)
+        if extra and extra[0]:  # React: a render, effect or test action, as graph.test_calls gives them
+            details = dict(extra[0])
+            row["kind"] = details.pop("kind", "call")
+            row["info"] = details
+        rows.append(row)
     return dict(test=name, steps=run["steps"], truncated=bool(run["truncated"]), rows=rows,
                 call_seq=run.get("call_seq"), teardown_seq=run.get("teardown_seq"), result=run.get("result"))
 

@@ -177,3 +177,103 @@ def test_refresh_runs_single_vitest_tests_by_name_but_whole_files_as_files(tmp_p
 
     by_file, _ = lang.javascript.traced_test_command(memory, ["tests/a.test.ts"], tmp_path / "out.json")
     assert "-t" not in by_file
+
+
+def test_a_js_recording_without_a_runner_is_a_vitest_recording():
+    """JS recordings made before runners were told apart were all made with Vitest, so they must keep working."""
+    assert lang.javascript.runner_for({}) is lang.vitest
+    assert lang.javascript.runner_for({"runner": "vitest"}) is lang.vitest
+
+
+def test_an_unknown_runner_stops_with_the_ones_repomap_knows():
+    """A recording made with a runner this version can't drive stops with a message, not a KeyError."""
+    with pytest.raises(SystemExit, match="'karma'.*vitest"):
+        lang.javascript.runner_for({"runner": "karma"})
+
+
+def test_the_runner_is_read_from_package_json(tmp_path):
+    """record picks the runner the project lists in package.json; a project with none isn't a JS project to it."""
+    (tmp_path / "package.json").write_text('{"devDependencies": {"vitest": "5.1.2"}}')
+    assert lang.javascript.detect_runner(tmp_path) == "vitest"
+
+    (tmp_path / "package.json").write_text('{"devDependencies": {"left-pad": "1.0.0"}}')
+    assert lang.javascript.detect_runner(tmp_path) is None
+    assert not lang.javascript.is_project(tmp_path)
+
+
+def test_a_jest_project_is_recorded_with_jest(tmp_path):
+    """package.json listing jest (or with a 'jest' section) means the Jest runner, and a JavaScript project."""
+    (tmp_path / "package.json").write_text('{"devDependencies": {"jest": "30.5.2"}}')
+    assert lang.javascript.detect_runner(tmp_path) == "jest"
+    assert lang.detect(tmp_path) == "javascript"
+
+    (tmp_path / "package.json").write_text('{"jest": {"testEnvironment": "node"}}')
+    assert lang.javascript.detect_runner(tmp_path) == "jest"
+
+
+def test_the_jest_command_names_tests_with_spaces():
+    """Jest's '-t' matches a test's describe blocks and name joined by single spaces, not Vitest's ' > '."""
+    command = lang.javascript.run_command({"runner": "jest"}, ["tests/cart.test.ts::Cart::item count"])
+    assert command == "npx jest tests/cart.test.ts -t '^(Cart item count)$'"
+
+
+def test_jest_failing_tests_are_not_a_broken_run():
+    """Jest exits with 1 both when tests fail and when it can't start; only a run prints the 'Tests:' summary."""
+    assert lang.jest.could_not_run(1, "FAIL tests/a.test.ts\nTests:       1 failed, 3 passed, 4 total\n") is None
+    assert lang.jest.could_not_run(1, "● Validation Error:\n  Module ts-jest in the transform option was not found.") \
+        == ["● Validation Error:"]
+
+
+def test_a_node_test_project_is_found_from_its_test_script(tmp_path):
+    """node:test needs no package, so its 'test' script is the sign: 'node ... --test'. The flags before '--test' are
+    the project's loader, kept so repomap runs the tests the same way."""
+    (tmp_path / "package.json").write_text('{"scripts": {"test": "node --import tsx --test tests/*.test.ts"}}')
+    assert lang.javascript.detect_runner(tmp_path) == "node-test"
+    assert lang.node_test.script_parts(tmp_path) == (["--import", "tsx"], ["tests/*.test.ts"])
+
+    (tmp_path / "package.json").write_text('{"scripts": {"test": "mocha"}}')
+    assert lang.javascript.detect_runner(tmp_path) is None
+
+
+def test_the_node_test_command_names_tests_with_spaces(tmp_path, monkeypatch):
+    """'--test-name-pattern' matches a test's describe blocks and name joined by spaces; the printed command keeps
+    the project's loader flags so it runs as 'npm test' would."""
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "package.json").write_text('{"scripts": {"test": "node --import tsx --test"}}')
+    command = lang.javascript.run_command({"runner": "node-test"}, ["tests/cart.test.ts::Cart::item count"])
+    assert command == "node --import tsx --test --test-name-pattern '^(Cart item count)$' tests/cart.test.ts"
+
+
+def test_a_mocha_project_is_recorded_with_mocha(tmp_path):
+    """package.json listing mocha means the Mocha runner."""
+    (tmp_path / "package.json").write_text('{"devDependencies": {"mocha": "11.8.2"}}')
+    assert lang.javascript.detect_runner(tmp_path) == "mocha"
+
+
+def test_the_mocha_command_greps_full_titles():
+    """Mocha's '--grep' matches a test's describe blocks and title joined by spaces."""
+    command = lang.javascript.run_command({"runner": "mocha"}, ["tests/cart.test.ts::Cart::item count"])
+    assert command == "npx mocha tests/cart.test.ts --grep '^(Cart item count)$'"
+
+
+def test_mocha_failing_tests_are_not_a_broken_run():
+    """Mocha exits with the number of failures; a run that printed its summary ran, whatever the exit code."""
+    assert lang.mocha.could_not_run(2, "  16 passing (20ms)\n  2 failing\n") is None
+    assert lang.mocha.could_not_run(1, "Error: Cannot find module 'tsx'") == ["Error: Cannot find module 'tsx'"]
+
+
+def test_trace_puts_repomaps_import_after_nodes_own_flags(tmp_path, monkeypatch):
+    """'repomap trace -- node --import tsx --env-file .env app.ts a' keeps Node's flags first, so the project's
+    loader is registered before repomap's, which then sees compiled code; 'npx tsx app.ts' becomes Node with tsx."""
+    from repomap.lang import javascript
+    monkeypatch.chdir(tmp_path)
+    memory = {"package": "src", "python": "node"}
+
+    command, env = javascript.trace_command(["node", "--import", "tsx", "--env-file", ".env", "app.ts", "a"], memory,
+                                            tmp_path / "out.json", tmp_path / "result.json")
+    register = str((tmp_path / ".repomap" / "trace" / "register.mjs").resolve())
+    assert command == ["node", "--import", "tsx", "--env-file", ".env", "--import", register, "app.ts", "a"]
+    assert env["REPOMAP_RESULT"] == str(tmp_path / "result.json")
+
+    command, _ = javascript.trace_command(["npx", "tsx", "app.ts"], memory, tmp_path / "o", tmp_path / "r")
+    assert command == ["node", "--import", "tsx", "--import", register, "app.ts"]

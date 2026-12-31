@@ -14,11 +14,12 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
 // a package folder that exists only on paper: the rewritten modules are written to a temporary folder
 const PACKAGE = path.resolve(HERE, "project", "src", "pkg");
 
-/** Compile TypeScript the way a test runner does (esbuild, with a source map), rewrite it, and load it as a module
- *  whose calls go to a fresh recorder. Returns [module exports, recorder]. */
-async function load(source, file = "mod.ts") {
+/** Compile TypeScript the way a test runner does (esbuild, with a source map, plus any 'compileOptions'), rewrite
+ *  it, and load it as a module whose calls go to a fresh recorder. Returns [module exports, recorder]. */
+async function load(source, file = "mod.ts", compileOptions = {}) {
   const filename = path.join(PACKAGE, file);
-  const compiled = transformSync(source, { loader: "ts", format: "esm", sourcemap: "external", sourcefile: filename });
+  const compiled = transformSync(source, { loader: "ts", format: "esm", sourcemap: "external", sourcefile: filename,
+                                           ...compileOptions });
   const map = JSON.parse(compiled.map);
   map.sources = [filename];
   const rewritten = instrument(compiled.code, { filename, map, packageRoot: PACKAGE });
@@ -137,4 +138,84 @@ test("without a recorder, rewritten code still runs", async () => {
   writeFileSync(path.join(folder, "bare.mjs"), rewritten.code);
   const bare = await import(pathToFileURL(path.join(folder, "bare.mjs")).href);
   assert.equal(bare.one(), 1);
+});
+
+test("an arrow that esbuild wraps to keep its name ('keepNames', as tsx compiles) keeps that name", async () => {
+  // tsx turns 'export const half = (x) => ...' into 'const half = __name((x) => ..., "half")'; without this rule the
+  // arrow would be recorded as '<anonymous:1>' and never match the source reader's 'half'
+  const [mod, recorder] = await load("export const half = (amount: number) => amount / 2;\n", "mod.ts",
+                                     { keepNames: true });
+
+  recorder.beginTest("t::kept");
+  mod.half(4);
+  recorder.endTest("pass");
+
+  assert.deepEqual(keysCalled(recorder, "t::kept"), ["pkg/mod.ts:half"]);
+});
+
+test("loading a module doesn't count a declared function's first line as run", async () => {
+  // impact picks the tests that ran a function's lines; a test that only imports the module must not be one of them
+  const [, recorder] = await load([
+    "export function never(x: number) {",   // 1
+    "  return x;",                           // 2
+    "}",                                     // 3
+    "export const LIMIT = 3;",               // 4
+  ].join("\n"));
+
+  assert.deepEqual([...recorder.outside].sort(), ["pkg/mod.ts:4"]);
+});
+
+test("esbuild's bookkeeping calls don't count as lines run", async () => {
+  // tsx compiles with keepNames, adding '__name(fn, \"fn\")' after each function, mapped to the function's line
+  const [, recorder] = await load("export function kept(x: number) {\n  return x;\n}\n", "mod.ts", { keepNames: true });
+  assert.deepEqual([...recorder.outside], []);
+});
+
+test("tsc's 'exports.fn = fn' doesn't count as running fn's first line", async () => {
+  // ts-jest compiles to CommonJS with tsc, which exports each function by name, mapped to its declaration
+  const { instrument } = await import("../../src/repomap/_plugin/js/instrument.mjs");
+  const filename = path.join(PACKAGE, "cjs.ts");
+  const code = 'exports.half = half;\nfunction half(x) {\n  return x / 2;\n}\n';
+  const rewritten = instrument(code, { filename, packageRoot: PACKAGE });
+  assert.doesNotMatch(rewritten.code.split("function half")[0], /\.line\(/);
+});
+
+test("tsc's re-export getters aren't recorded as calls", async () => {
+  // ts-jest compiles 'export { Cart } from "./cart"' to a getter on 'exports'; reading 'Cart' runs it, and a test that
+  // imports the package's index must not show a call for each name it reads
+  const { instrument } = await import("../../src/repomap/_plugin/js/instrument.mjs");
+  const filename = path.join(PACKAGE, "index.ts");
+  const code = 'Object.defineProperty(exports, "Cart", { enumerable: true, get: function () { return cart_1.Cart; } });\n';
+  const rewritten = instrument(code, { filename, packageRoot: PACKAGE });
+  assert.doesNotMatch(rewritten.code, /\.call\(/);
+});
+
+test("React hook callbacks and memo components are named, however the compiler spells the hook", async () => {
+  // 'CartPage.useEffect' reads better than 'CartPage.<anonymous:14>', and must be the same whether the runner leaves
+  // 'useEffect', Vitest writes '__vi_import_0__.useEffect' or ts-jest writes '(0, react_1.useEffect)'
+  const [mod, recorder] = await load([
+    "const React = { useEffect: (f: any) => f(), useMemo: (f: any) => f(), memo: (f: any) => f };", // 1
+    "const useEffect = React.useEffect;",                                     // 2
+    "export function Page() {",                                               // 3
+    "  useEffect(() => 1);",                                                  // 4
+    "  const total = React.useMemo(() => 2);",                                // 5
+    "  (0, React.useEffect)(() => 3);",                                       // 6
+    "  return total;",                                                        // 7
+    "}",                                                                      // 8
+    "export const Row = React.memo((props: any) => props.label);",           // 9
+    "export function Once() { React.useMemo(() => 4); }",                    // 10
+  ].join("\n"));
+
+  recorder.beginTest("t::hooks");
+  mod.Page();
+  mod.Row({ label: "a" });
+  mod.Once();
+  recorder.endTest("pass");
+
+  // two useEffect callbacks in one component are told apart by line; a single useMemo needs no line (the stand-in
+  // hooks of line 1 are left out: they are named after their own properties)
+  const stubs = new Set(["pkg/mod.ts:useEffect", "pkg/mod.ts:useMemo", "pkg/mod.ts:memo"]);
+  assert.deepEqual(keysCalled(recorder, "t::hooks").filter(key => !stubs.has(key)), [
+    "pkg/mod.ts:Page", "pkg/mod.ts:Page.useEffect:4", "pkg/mod.ts:Page.useMemo", "pkg/mod.ts:Page.useEffect:6",
+    "pkg/mod.ts:Row", "pkg/mod.ts:Once", "pkg/mod.ts:Once.useMemo"]);
 });
