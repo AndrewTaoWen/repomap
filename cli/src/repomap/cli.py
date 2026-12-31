@@ -733,7 +733,8 @@ def no_package_code_warning(package, tests_recorded):
 def old_source(m, path):
     """The file as it was when the memory was last recorded or refreshed, or the current file if unknown."""
     if m.get("commit"):
-        src = subprocess.run(["git", "show", f"{m['commit']}:{path}"], capture_output=True, text=True)
+        # './' makes git read the path from where repomap runs, not from the top of the repository
+        src = subprocess.run(["git", "show", f"{m['commit']}:./{path}"], capture_output=True, text=True)
         if src.returncode == 0:
             return src.stdout
     return Path(path).read_text() if Path(path).exists() else ""
@@ -762,7 +763,10 @@ def changed_targets(m, rev):
     plus changed test files. Uses the recorded version of each file to find the functions."""
     base = rev or m.get("commit") or "HEAD"
     now = worktree_snapshot(keep=False) or "HEAD"  # includes untracked files, like the memory's snapshot
-    diff = git("diff", "-U0", "--no-renames", base, now, "--", m["package"], *(p.split("::", 1)[0] for p in test_paths(m)))
+    # '--relative': paths from where repomap runs, as the memory spells them, also for a project in a subfolder of
+    # its git repository (a monorepo's apps/web)
+    diff = git("diff", "-U0", "--no-renames", "--relative", base, now, "--", m["package"],
+               *(p.split("::", 1)[0] for p in test_paths(m)))
     keys, test_files, cur = set(), set(), None
     fs_cache = {}
     for l in diff.splitlines():
@@ -1186,7 +1190,8 @@ def since_full(memory):
     if not base:
         return [], None
     now = worktree_snapshot(keep=False) or "HEAD"
-    files = [file for file in git("diff", "--name-only", "--no-renames", base, now, check=False).splitlines() if file]
+    files = [file for file in git("diff", "--name-only", "--no-renames", "--relative", base, now, check=False).splitlines()
+             if file]
     count = git("rev-list", "--count", f"{base}..HEAD", check=False).strip()
     return files, int(count) if count.isdigit() else None
 

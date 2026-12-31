@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { transformSync } from "esbuild";
-import { GLOBAL, instrument } from "../../src/repomap/_plugin/js/instrument.mjs";
+import { GLOBAL, instrument, isTestFile } from "../../src/repomap/_plugin/js/instrument.mjs";
 import { Recorder } from "../../src/repomap/_plugin/js/recorder.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -218,4 +218,32 @@ test("React hook callbacks and memo components are named, however the compiler s
   assert.deepEqual(keysCalled(recorder, "t::hooks").filter(key => !stubs.has(key)), [
     "pkg/mod.ts:Page", "pkg/mod.ts:Page.useEffect:4", "pkg/mod.ts:Page.useMemo", "pkg/mod.ts:Page.useEffect:6",
     "pkg/mod.ts:Row", "pkg/mod.ts:Once", "pkg/mod.ts:Once.useMemo"]);
+});
+
+test("without a recorder, rewritten functions still get their arguments", async () => {
+  // bulletproof-react's setup file loaded src/config/env.ts before repomap's setup put the recorder in place; the
+  // stand-in the rewritten code falls back to called each body with no arguments, so a reduce callback got
+  // 'curr' undefined and every test file failed to load
+  const [mod, , rewritten] = await load([
+    "export function pairsToObject(pairs: [string, string][]) {",
+    "  return pairs.reduce((all, pair) => { const [key, value] = pair; all[key] = value; return all; }, {} as any);",
+    "}",
+  ].join("\n"));
+  assert.deepEqual(mod.pairsToObject([["a", "1"]]), { a: "1" });
+
+  const folder = mkdtempSync(path.join(tmpdir(), "repomap-no-recorder-"));
+  const out = path.join(folder, "mod.mjs");
+  writeFileSync(out, rewritten.code);
+  delete globalThis[GLOBAL];
+  const alone = await import(pathToFileURL(out).href);
+  assert.deepEqual(alone.pairsToObject([["a", "1"]]), { a: "1" });
+});
+
+test("test files inside the package are left as they are", () => {
+  // bulletproof-react keeps its tests next to the code (src/**/__tests__/); rewriting them recorded the tests' own
+  // callbacks as package code, and showing their values read Chai's 'expect' proxy, which throws
+  assert.equal(isTestFile("/app/src/lib/__tests__/authorization.test.tsx"), true);
+  assert.equal(isTestFile("/app/src/cart.spec.ts"), true);
+  assert.equal(isTestFile("/app/src/testing/test-utils.tsx"), false);
+  assert.equal(instrument("export const a = 1;\n", { filename: "/app/src/a.test.ts", packageRoot: "/app/src" }), null);
 });

@@ -106,3 +106,45 @@ def test_refresh_stops_on_a_ts_file_that_does_not_parse(recorded):
     assert refused.returncode != 0
     assert "src/shopkit/tax.ts:" in refused.stderr
     assert "is not valid TypeScript or JavaScript" in refused.stderr
+
+
+def test_impact_works_for_a_project_in_a_subfolder_of_its_repository(tmp_path):
+    """bulletproof-react's app lives in apps/react-vite of its repository. git spelled changed files from the top
+    ('apps/react-vite/src/...') and the memory from the project ('src/...'), so impact found no change at all."""
+    repository = tmp_path / "monorepo"
+    project = repository / "apps" / "shop"
+    shutil.copytree(EXAMPLE, project, ignore=shutil.ignore_patterns("node_modules", ".repomap"))
+    (project / "node_modules").symlink_to(EXAMPLE / "node_modules")
+    git(repository, "init", "-q")
+    git(repository, "add", "-A")
+    git(repository, "commit", "-qm", "init")
+    repomap(project, "record")
+
+    edit_round_cents(project)
+
+    assert impact_tests(project) == RUN_ROUND_CENTS
+
+
+def test_a_project_setup_file_that_loads_package_code_is_recorded(tmp_path):
+    """bulletproof-react's own setup file imports its code. It ran before repomap's setup file, so that code loaded
+    before the recorder was in place, and every test file failed. repomap's setup file now goes first."""
+    project = tmp_path / "shopkit-ts"
+    shutil.copytree(EXAMPLE, project, ignore=shutil.ignore_patterns("node_modules", ".repomap"))
+    (project / "node_modules").symlink_to(EXAMPLE / "node_modules")
+    (project / "tests" / "setup.ts").write_text(
+        'import { roundCents } from "../src/shopkit/money";\n'
+        "// a setup file that runs package code as it loads, the way an app's setup starts its mock server\n"
+        "[[\"a\", 1.005]].reduce((all, pair) => { const [name, amount] = pair; all[name] = roundCents(amount as number);"
+        " return all; }, {} as Record<string, number>);\n")
+    (project / "vitest.config.ts").write_text(
+        'import { defineConfig } from "vitest/config";\n'
+        'export default defineConfig({ test: { setupFiles: ["./tests/setup.ts"] } });\n')
+    git(project, "init", "-q")
+    git(project, "add", "-A")
+    git(project, "commit", "-qm", "init")
+
+    repomap(project, "record")
+
+    memory = json.loads((project / ".repomap" / "memory.json").read_text())
+    assert len(memory["tests_map"]) == 18
+    assert impact_tests(project, "roundCents") >= RUN_ROUND_CENTS
