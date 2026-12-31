@@ -222,3 +222,23 @@ def test_jest_failing_tests_are_not_a_broken_run():
     assert lang.jest.could_not_run(1, "FAIL tests/a.test.ts\nTests:       1 failed, 3 passed, 4 total\n") is None
     assert lang.jest.could_not_run(1, "● Validation Error:\n  Module ts-jest in the transform option was not found.") \
         == ["● Validation Error:"]
+
+
+def test_a_node_test_project_is_found_from_its_test_script(tmp_path):
+    """node:test needs no package, so its 'test' script is the sign: 'node ... --test'. The flags before '--test' are
+    the project's loader, kept so repomap runs the tests the same way."""
+    (tmp_path / "package.json").write_text('{"scripts": {"test": "node --import tsx --test tests/*.test.ts"}}')
+    assert lang.javascript.detect_runner(tmp_path) == "node-test"
+    assert lang.node_test.script_parts(tmp_path) == (["--import", "tsx"], ["tests/*.test.ts"])
+
+    (tmp_path / "package.json").write_text('{"scripts": {"test": "mocha"}}')
+    assert lang.javascript.detect_runner(tmp_path) is None
+
+
+def test_the_node_test_command_names_tests_with_spaces(tmp_path, monkeypatch):
+    """'--test-name-pattern' matches a test's describe blocks and name joined by spaces; the printed command keeps
+    the project's loader flags so it runs as 'npm test' would."""
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "package.json").write_text('{"scripts": {"test": "node --import tsx --test"}}')
+    command = lang.javascript.run_command({"runner": "node-test"}, ["tests/cart.test.ts::Cart::item count"])
+    assert command == "node --import tsx --test --test-name-pattern '^(Cart item count)$' tests/cart.test.ts"

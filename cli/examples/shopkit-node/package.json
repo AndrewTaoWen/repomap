@@ -1,0 +1,13 @@
+{
+  "name": "shopkit-node",
+  "private": true,
+  "description": "The shopkit example in TypeScript, tested with Node's own test runner (node:test) through tsx: the fixture repomap's node:test support is checked against.",
+  "type": "module",
+  "scripts": {
+    "test": "node --import tsx --test tests/*.test.ts"
+  },
+  "devDependencies": {
+    "@types/node": "22.19.3",
+    "tsx": "4.23.16"
+  }
+}

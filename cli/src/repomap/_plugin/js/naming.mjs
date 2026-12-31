@@ -8,6 +8,7 @@
 //   class Cart { onAdd = () => ... } Cart.onAdd
 //   export default function () {}    default
 //   function outer() { function inner() {} }   outer.inner
+//   __name(() => ..., "bulkDiscount") bulkDiscount  (esbuild's 'keepNames' output, as tsx compiles it)
 //   anything without a name          <anonymous:42>, by the line it starts on in the original file
 
 /** The name a function's own syntax gives it, or null for a nameless one. 'path' is the function's Babel path. */
@@ -19,6 +20,13 @@ export function ownName(path) {
   if (node.id?.name) return node.id.name;
   if ((path.isClassMethod() || path.isClassPrivateMethod() || path.isObjectMethod()) && node.key) {
     return keyName(node.key, node.computed);
+  }
+
+  // compilers that keep names (esbuild's 'keepNames', which tsx turns on) wrap the function as
+  // '__name(() => ..., "bulkDiscount")': the name is the string next to it
+  if (parent.type === "CallExpression" && parent.callee.type === "Identifier" && parent.callee.name === "__name" &&
+      parent.arguments[0] === node && parent.arguments[1]?.type === "StringLiteral") {
+    return parent.arguments[1].value;
   }
 
   // a function expression or arrow takes the name of what it is stored in

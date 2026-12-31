@@ -14,11 +14,12 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
 // a package folder that exists only on paper: the rewritten modules are written to a temporary folder
 const PACKAGE = path.resolve(HERE, "project", "src", "pkg");
 
-/** Compile TypeScript the way a test runner does (esbuild, with a source map), rewrite it, and load it as a module
- *  whose calls go to a fresh recorder. Returns [module exports, recorder]. */
-async function load(source, file = "mod.ts") {
+/** Compile TypeScript the way a test runner does (esbuild, with a source map, plus any 'compileOptions'), rewrite
+ *  it, and load it as a module whose calls go to a fresh recorder. Returns [module exports, recorder]. */
+async function load(source, file = "mod.ts", compileOptions = {}) {
   const filename = path.join(PACKAGE, file);
-  const compiled = transformSync(source, { loader: "ts", format: "esm", sourcemap: "external", sourcefile: filename });
+  const compiled = transformSync(source, { loader: "ts", format: "esm", sourcemap: "external", sourcefile: filename,
+                                           ...compileOptions });
   const map = JSON.parse(compiled.map);
   map.sources = [filename];
   const rewritten = instrument(compiled.code, { filename, map, packageRoot: PACKAGE });
@@ -137,4 +138,17 @@ test("without a recorder, rewritten code still runs", async () => {
   writeFileSync(path.join(folder, "bare.mjs"), rewritten.code);
   const bare = await import(pathToFileURL(path.join(folder, "bare.mjs")).href);
   assert.equal(bare.one(), 1);
+});
+
+test("an arrow that esbuild wraps to keep its name ('keepNames', as tsx compiles) keeps that name", async () => {
+  // tsx turns 'export const half = (x) => ...' into 'const half = __name((x) => ..., "half")'; without this rule the
+  // arrow would be recorded as '<anonymous:1>' and never match the source reader's 'half'
+  const [mod, recorder] = await load("export const half = (amount: number) => amount / 2;\n", "mod.ts",
+                                     { keepNames: true });
+
+  recorder.beginTest("t::kept");
+  mod.half(4);
+  recorder.endTest("pass");
+
+  assert.deepEqual(keysCalled(recorder, "t::kept"), ["pkg/mod.ts:half"]);
 });
