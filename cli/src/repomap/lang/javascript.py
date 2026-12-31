@@ -1,12 +1,8 @@
-"""The JavaScript/TypeScript adapter: tests run under Vitest with repomap's plugin, which rewrites the project's code
-as Vitest loads it so it reports to the JS recorder (docs/typescript-design.md, D1 to D3, D10).
-
-Vitest is the only runner so far. 'repomap record' writes a small Vitest config into .repomap/vitest/ that loads the
-project's own config (if it has one) and adds three things: the rewriting plugin, a setup file that tells the recorder
-when each test starts and ends, and a global setup that merges what each test file recorded into one file. The
-files live inside the project, so 'vitest' and the project's own packages resolve from its node_modules.
+"""The JavaScript/TypeScript adapter: what is the same whichever test runner a project uses. The source files, the
+bundled recorder and TypeScript reader, and how a recording's tests are named are shared; running the tests under
+the recorder is up to the project's runner (lang/vitest.py so far), which the recording names.
 """
-import hashlib, json, os, re, shlex, shutil, subprocess
+import hashlib, json, os, shutil, subprocess
 from pathlib import Path
 
 NAME = "javascript"
@@ -22,28 +18,67 @@ SOURCE_SUFFIXES = (".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs")
 TEST_NAME_PARTS = (".test.", ".spec.")
 NOT_SOURCE_FOLDERS = {"node_modules", "dist", "build", "coverage", "__tests__", ".repomap"}
 
-# the config file names Vitest looks for, in its own order
-VITEST_CONFIGS = ("vitest.config.ts", "vitest.config.mts", "vitest.config.js", "vitest.config.mjs",
-                  "vite.config.ts", "vite.config.mts", "vite.config.js", "vite.config.mjs")
-
-# Vitest exit codes that mean the tests ran: 0 all passed, 1 some failed
-RAN_EXIT_CODES = (0, 1)
+# the test runners repomap can record with, in the order 'record' tries them; a recording that names none is Vitest's
+RUNNERS = {}
+DEFAULT_RUNNER = "vitest"
 
 # what the reader found in each source text, by (file extension, hash of the text): reading costs a Node process, and
 # impact and refresh ask about the same recorded file many times
 READ_CACHE = {}
 
 
+def runner_named(name):
+    """The runner module for a runner name; stops if repomap doesn't know it."""
+    if name not in RUNNERS:
+        raise SystemExit(f"repomap can't record with '{name}' yet. It can record with: {', '.join(RUNNERS)}.")
+    return RUNNERS[name]
+
+
+def runner_for(memory):
+    """The runner a recording was made with: the one it names, or Vitest for recordings made before runners were
+    told apart."""
+    return runner_named(memory.get("runner", DEFAULT_RUNNER))
+
+
+def detect_runner(folder=Path(".")):
+    """The name of the runner a project uses, from its package.json, or None if it uses none repomap knows."""
+    return next((name for name, runner in RUNNERS.items() if runner.is_used(folder)), None)
+
+
 def is_project(folder=Path(".")):
-    """Whether a folder is a JavaScript/TypeScript project tested with Vitest: a package.json that lists vitest."""
-    manifest = Path(folder) / "package.json"
-    if not manifest.exists():
-        return False
-    try:
-        data = json.loads(manifest.read_text())
-    except ValueError:
-        return False
-    return any("vitest" in (data.get(section) or {}) for section in ("dependencies", "devDependencies"))
+    """Whether a folder is a JavaScript/TypeScript project whose tests repomap can record."""
+    return detect_runner(folder) is not None
+
+
+def recorder_env(memory, out, extra_env=None):
+    """The environment the JS recorder reads in the test processes, the same for every runner: where the package
+    and project are, where to write, and how much to record."""
+    options = memory.get("trace_opts", {})
+    return {**os.environ,
+            "REPOMAP_ROOT": str(Path(memory["package"]).resolve()), "REPOMAP_PROJECT": str(Path(".").resolve()),
+            "REPOMAP_OUT": str(Path(out).resolve()),
+            "REPOMAP_PIECES": str((Path(out).parent / "pieces").resolve()),
+            "REPOMAP_STEPS": str(options.get("steps", 500)),
+            "REPOMAP_VALUES": "1" if options.get("values", True) else "0",
+            "REPOMAP_REPR": str(options.get("repr_len", 300)),
+            **(extra_env or {})}
+
+
+def traced_test_command(memory, test_args, out, plugin=None, extra_env=None):
+    """The command and environment that run 'test_args' under the recorder, with the recording's runner."""
+    if plugin:
+        raise SystemExit(f"'{plugin}' isn't available for JavaScript projects yet.")
+    return runner_for(memory).traced_test_command(memory, test_args, out, extra_env)
+
+
+def could_not_run(exit_code, output, memory=None):
+    """When the runner could not run the tests at all, the lines of its output that say why; None when they ran."""
+    return runner_for(memory or {}).could_not_run(exit_code, output)
+
+
+def run_command(memory, tests):
+    """The command a person runs to run these tests themselves, in the recording's runner."""
+    return runner_for(memory).run_command(memory, tests)
 
 
 def is_source(path):
@@ -94,105 +129,6 @@ def read_sources(texts):
     return {name: READ_CACHE[cache_key(name, text)] for name, text in texts.items()}
 
 
-def own_config(project):
-    """The project's own Vitest (or Vite) config file, or None."""
-    return next((project / name for name in VITEST_CONFIGS if (project / name).exists()), None)
-
-
-def write_vitest_files(project, package):
-    """Write .repomap/vitest/: the config Vitest runs with, plus copies of the setup files that import the bundle by
-    its absolute path. Returns the config's path."""
-    folder = project / ".repomap" / "vitest"
-    folder.mkdir(parents=True, exist_ok=True)
-
-    # the setup files import the bundle next to them in the package; here they import it where it is installed
-    bundle_url = BUNDLE.as_uri()
-    for name, target in (("vitest-setup.mjs", "setup.mjs"), ("vitest-global.mjs", "global.mjs")):
-        text = (JS / name).read_text().replace('"./repomap-js.mjs"', json.dumps(bundle_url))
-        (folder / target).write_text(text)
-
-    # the project's own config, merged with what repomap adds
-    config = own_config(project)
-    load_own = f"import own from {json.dumps(config.resolve().as_uri())};" if config else "const own = {};"
-    (folder / "vitest.config.mjs").write_text(f"""// Written by 'repomap record'. Loads the project's own config and adds repomap's recorder.
-import {{ mergeConfig }} from "vitest/config";
-import {{ repomapPlugin }} from {json.dumps(bundle_url)};
-{load_own}
-
-const resolved = typeof own === "function" ? await own({{ command: "serve", mode: "test" }}) : own;
-export default mergeConfig(resolved, {{
-  plugins: [repomapPlugin({json.dumps(str(package.resolve()))})],
-  test: {{
-    root: {json.dumps(str(project.resolve()))},
-    setupFiles: [{json.dumps(str((folder / "setup.mjs").resolve()))}],
-    globalSetup: [{json.dumps(str((folder / "global.mjs").resolve()))}],
-  }},
-}});
-""")
-    return folder / "vitest.config.mjs"
-
-
-def traced_test_command(memory, test_args, out, plugin=None, extra_env=None):
-    """The Vitest command and environment that run 'test_args' under the recorder, which writes what it saw to
-    'out'. 'test_args' are test files or folders, or single tests ('file::describe::name')."""
-    if plugin:
-        raise SystemExit(f"'{plugin}' isn't available for JavaScript projects yet.")
-    options = memory.get("trace_opts", {})
-    project = Path(".").resolve()
-    config = write_vitest_files(project, Path(memory["package"]))
-
-    env = {**os.environ,
-           "REPOMAP_ROOT": str(Path(memory["package"]).resolve()), "REPOMAP_PROJECT": str(project),
-           "REPOMAP_OUT": str(Path(out).resolve()),
-           "REPOMAP_PIECES": str((Path(out).parent / "pieces").resolve()),
-           "REPOMAP_STEPS": str(options.get("steps", 500)),
-           "REPOMAP_VALUES": "1" if options.get("values", True) else "0",
-           "REPOMAP_REPR": str(options.get("repr_len", 300)),
-           **(extra_env or {})}
-
-    # test ids ('file::describe::name') run as their whole file
-    # Vitest takes files; when every argument names one test ('file::describe::name', as refresh passes them), a
-    # name pattern keeps the other tests in those files from running
-    files = sorted({arg.split("::", 1)[0] for arg in test_args})
-    only = ["-t", name_pattern(test_args)] if test_args and all("::" in arg for arg in test_args) else []
-    command = [memory.get("python") or "node", str(vitest_entry(project)), "run", "--config", str(config),
-               "--reporter=dot", *memory.get("runner_args", []), *only, *files]
-    return command, env
-
-
-def vitest_entry(project):
-    """The project's own Vitest command (node_modules/vitest/vitest.mjs). Stops with what to do if it is missing."""
-    entry = project / "node_modules" / "vitest" / "vitest.mjs"
-    if not entry.exists():
-        raise SystemExit("Vitest isn't installed in this project: run 'npm install' (or your package manager's install) "
-                         "first, then record again.")
-    return entry
-
-
-def could_not_run(exit_code, output):
-    """When Vitest could not run the tests at all, the lines of its output that say why. None when they ran, even
-    if some failed."""
-    if exit_code in RAN_EXIT_CODES:
-        return None
-
-    reasons = [line for line in output.splitlines() if "Error" in line or line.strip().startswith("FAIL")]
-    return (reasons or output.splitlines())[-8:]
-
-
-def run_command(memory, tests):
-    """The command a person runs to run these tests themselves: Vitest takes the test files, and a pattern that
-    matches the tests' full names (their describe blocks and name, joined by ' > ', as Vitest names them)."""
-    files = sorted({test.split("::", 1)[0] for test in tests})
-    return "npx vitest run " + " ".join(shlex.quote(file) for file in files) + " -t " + shlex.quote(name_pattern(tests))
-
-
-def name_pattern(tests):
-    """A regular expression for Vitest's '-t' that matches exactly these tests ('file::describe::name' ids) by their
-    full names, the describe blocks and name joined by ' > '."""
-    names = sorted({" > ".join(test.split("::")[1:]) for test in tests})
-    return "^(" + "|".join(re.sub(r"[.*+?^${}()|[\]\\/]", r"\\\g<0>", name) for name in names) + ")$"
-
-
 def guess_package():
     """The one folder under src/ that holds source files, else src/ itself if it holds source, else None."""
     src = Path("src")
@@ -223,3 +159,9 @@ def extract_static(package, files=None):
     extracted = json.loads(found.stdout)
     extracted["arrows"] = [tuple(arrow) for arrow in extracted["arrows"]]
     return extracted
+
+
+# the runners register last: each one reads this module's shared parts
+from . import vitest  # noqa: E402
+
+RUNNERS[vitest.NAME] = vitest

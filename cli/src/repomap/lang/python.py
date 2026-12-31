@@ -64,7 +64,7 @@ def traced_test_command(memory, test_args, out, plugin=None, extra_env=None):
     return command, env
 
 
-def could_not_run(exit_code, output):
+def could_not_run(exit_code, output, memory=None):
     """When the runner could not run the tests at all (an import or collection error, a crash, bad usage), the lines
     of its output that say why. None when the tests ran, even if some of them failed."""
     if exit_code in RAN_EXIT_CODES:
