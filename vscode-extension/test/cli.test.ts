@@ -1,5 +1,5 @@
 import * as assert from "assert";
-import { Exec, ExecWithInput, runCall, runCallFrom, runCallables, runFlow, splitCommand } from "../src/cli";
+import { Exec, ExecWithInput, OUTPUT_LIMIT, runCall, runCallFrom, runCallables, runFlow, splitCommand } from "../src/cli";
 
 // a fake execFile that records what was run and answers with the given output
 function fakeExec(answer: { error?: Error & { code?: string }; stdout?: string; stderr?: string }, seen: string[][]): Exec {
@@ -81,5 +81,11 @@ describe("runCallables", () => {
     assert.deepStrictEqual(seen, [["repomap", "callables", "src/a.ts", "--stdin", "--json"]]);
     assert.deepStrictEqual(sent, ["export function f() {}\n"]);
     assert.strictEqual(answer.language, "javascript");
+  });
+});
+
+describe("output limit", () => {
+  it("takes a function list the size of SymPy's (67 MB before repomap cut it)", () => {
+    assert.ok(OUTPUT_LIMIT > 67 * 1024 * 1024);
   });
 });
