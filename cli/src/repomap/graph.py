@@ -13,8 +13,10 @@ Tables
   covers(test, function, lines)                           lines = JSON list of line numbers that test ran there
   test_runs(test, steps, truncated, call_seq, teardown_seq)  call order per test, capped (see repomap_trace);
                                                           rows before call_seq ran in setup, from teardown_seq on in teardown
-  test_calls(test, seq, depth, parent_seq, function, args, ret, raised)   a view over call_rows, which stores
-                                                          each distinct test, function and value once in strings
+  test_calls(test, seq, depth, parent_seq, function, args, ret, raised, kind, info)   a view over call_rows,
+                                                          which stores each distinct test, function and value once in
+                                                          strings. kind is 'call', or for React 'render' or 'effect';
+                                                          info is that row's JSON details (render count, why, state)
   files(file, hash)                                       what the static layer was built from
   meta(key, value)                                        commit, built time, package, language
 View
@@ -46,14 +48,15 @@ CREATE TABLE IF NOT EXISTS test_runs(test TEXT PRIMARY KEY, steps INT NOT NULL, 
 CREATE TABLE IF NOT EXISTS strings(id INTEGER PRIMARY KEY, hash INT NOT NULL, text TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS strings_hash ON strings(hash);
 CREATE TABLE IF NOT EXISTS call_rows(test INT NOT NULL, seq INT NOT NULL, depth INT NOT NULL, parent_seq INT,
-                                     function INT NOT NULL, args INT, ret INT, raised INT,
+                                     function INT NOT NULL, args INT, ret INT, raised INT, info INT,
                                      PRIMARY KEY(test, seq)) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS call_rows_function ON call_rows(function);
 CREATE VIEW IF NOT EXISTS test_calls AS
   SELECT t.text AS test, c.seq, c.depth, c.parent_seq, f.text AS function, a.text AS args, r.text AS ret,
-         x.text AS raised
+         x.text AS raised, COALESCE(json_extract(i.text, '$.kind'), 'call') AS kind, i.text AS info
     FROM call_rows c JOIN strings t ON t.id = c.test JOIN strings f ON f.id = c.function
-    LEFT JOIN strings a ON a.id = c.args LEFT JOIN strings r ON r.id = c.ret LEFT JOIN strings x ON x.id = c.raised;
+    LEFT JOIN strings a ON a.id = c.args LEFT JOIN strings r ON r.id = c.ret LEFT JOIN strings x ON x.id = c.raised
+    LEFT JOIN strings i ON i.id = c.info;
 CREATE TABLE IF NOT EXISTS files(file TEXT PRIMARY KEY, hash TEXT);
 CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT);
 CREATE VIEW IF NOT EXISTS effective_arrows AS
@@ -74,6 +77,10 @@ def connect(path=DB):
     if old and old[0] == "table":  # a graph from before values were stored once: move its rows over
         db.execute("ALTER TABLE test_calls RENAME TO old_test_calls")
         db.execute("DROP INDEX IF EXISTS test_calls_function")
+    columns = [row[1] for row in db.execute("PRAGMA table_info(call_rows)")]
+    if columns and "info" not in columns:  # a graph from before React renders: add the column, rebuild the view
+        db.execute("ALTER TABLE call_rows ADD COLUMN info INT")
+        db.execute("DROP VIEW IF EXISTS test_calls")
     db.executescript(SCHEMA)
     if old and old[0] == "table":
         migrate_calls(db)
@@ -194,13 +201,15 @@ def put_test_run(db, test, run, known=None):
         db.execute("DELETE FROM call_rows WHERE test = ?", (found,))
     db.execute("INSERT OR REPLACE INTO test_runs VALUES(?, ?, ?, ?, ?)",
                (test, run["steps"], int(run["truncated"]), run.get("call_seq"), run.get("teardown_seq")))
+    # a row may carry an 8th field: what kind of step it is (a React render or effect) and its details
     rows = [(seq, depth, parent, function, json.dumps(args) if args is not None else None,
-             json.dumps(ret) if ret is not None else None, raised)
-            for seq, depth, parent, function, args, ret, raised in run["rows"]]
+             json.dumps(ret) if ret is not None else None, raised,
+             json.dumps(info[0], sort_keys=True) if info and info[0] else None)
+            for seq, depth, parent, function, args, ret, raised, *info in run["rows"]]
     ids = string_ids(db, [test] + [text for row in rows for text in row[3:]], known)
-    db.executemany("INSERT OR REPLACE INTO call_rows VALUES(?, ?, ?, ?, ?, ?, ?, ?)",
-                   [(ids[test], seq, depth, parent, ids[function], ids.get(args), ids.get(ret), ids.get(raised))
-                    for seq, depth, parent, function, args, ret, raised in rows])
+    db.executemany("INSERT OR REPLACE INTO call_rows VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                   [(ids[test], seq, depth, parent, ids[function], ids.get(args), ids.get(ret), ids.get(raised),
+                     ids.get(info)) for seq, depth, parent, function, args, ret, raised, info in rows])
 
 
 def migrate_calls(db):
@@ -212,7 +221,7 @@ def migrate_calls(db):
                               "ORDER BY test, seq").fetchall():
             ids = string_ids(db, row[:1] + row[4:], known)
             rows.append((ids[row[0]], *row[1:4], ids[row[4]], ids.get(row[5]), ids.get(row[6]), ids.get(row[7])))
-        db.executemany("INSERT OR REPLACE INTO call_rows VALUES(?, ?, ?, ?, ?, ?, ?, ?)", rows)
+        db.executemany("INSERT OR REPLACE INTO call_rows VALUES(?, ?, ?, ?, ?, ?, ?, ?, NULL)", rows)
         db.execute("DROP TABLE old_test_calls")
     db.execute("VACUUM")
 
@@ -340,12 +349,20 @@ def arrows(db, effective=True, level="function"):
 
 
 def test_calls(db, test):
-    """One test's calls in order: [{seq, depth, parent_seq, function, args, ret, raised}]."""
-    rows = db.execute("SELECT seq, depth, parent_seq, function, args, ret, raised FROM test_calls WHERE test = ? "
-                      "ORDER BY seq", (test,))
-    return [dict(seq=seq, depth=depth, parent_seq=parent_seq, function=function,
-                 args=json.loads(args) if args else None, ret=json.loads(ret) if ret else None, raised=raised)
-            for seq, depth, parent_seq, function, args, ret, raised in rows]
+    """One test's calls in order: [{seq, depth, parent_seq, function, args, ret, raised}], plus kind and info for
+    React render and effect rows."""
+    rows = db.execute("SELECT seq, depth, parent_seq, function, args, ret, raised, info FROM test_calls "
+                      "WHERE test = ? ORDER BY seq", (test,))
+    out = []
+    for seq, depth, parent_seq, function, args, ret, raised, info in rows:
+        row = dict(seq=seq, depth=depth, parent_seq=parent_seq, function=function,
+                   args=json.loads(args) if args else None, ret=json.loads(ret) if ret else None, raised=raised)
+        if info:
+            details = json.loads(info)
+            row["kind"] = details.pop("kind", "call")
+            row["info"] = details
+        out.append(row)
+    return out
 
 
 def summary(db):

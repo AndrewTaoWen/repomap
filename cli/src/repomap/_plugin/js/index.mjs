@@ -7,3 +7,4 @@ export { createRecordingTransformer, jestGlobalSetup, jestGlobalTeardown, jestTe
 export { loadHook, nodeTestId, nodeTestReporter, recordNodeTests, registerLoadHook } from "./node-test.mjs";
 export { mochaRecordingHooks, mochaTestId } from "./mocha.mjs";
 export { PROGRAM, recordProgram } from "./trace.mjs";
+export { installReactHook } from "./react.mjs";

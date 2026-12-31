@@ -318,7 +318,7 @@ def replay(name):
     if run is None:
         return None
     rows = [dict(seq=seq, depth=depth, parent_seq=parent, function=function, args=args, ret=ret, raised=raised)
-            for seq, depth, parent, function, args, ret, raised in run["rows"]]
+            for seq, depth, parent, function, args, ret, raised, *_ in run["rows"]]
     return dict(test=name, steps=run["steps"], truncated=bool(run["truncated"]), rows=rows,
                 call_seq=run.get("call_seq"), teardown_seq=run.get("teardown_seq"), result=run.get("result"))
 
