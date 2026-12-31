@@ -72,6 +72,10 @@ describe("isProjectFile", () => {
   it("takes the project's Python files, code and tests", () => {
     assert.ok(at("src", "game", "rules.py") && at("tests", "test_rules.py"));
   });
+  it("takes TypeScript and JavaScript files too, but not installed packages or type declarations", () => {
+    assert.ok(at("src", "shop", "cart.ts") && at("src", "app.js"));
+    assert.ok(!at("node_modules", "x", "index.js") && !at("src", "types.d.ts"));
+  });
   it("leaves out other files, virtualenvs, hidden folders and files outside the project", () => {
     assert.ok(!at("README.md") && !at(".venv", "lib", "x.py") && !at("venv", "x.py") && !at(".repomap", "x.py"));
     assert.ok(!isProjectFile(root, path.join(path.sep, "work", "other", "x.py")));

@@ -1,5 +1,6 @@
 // What the editor shows above and on a recorded function: the CodeLens titles, and the hover with the values its
 // first recorded call took and gave back. Kept free of the vscode API so it can be tested on its own.
+import { codeLanguageOf } from "./languages";
 import type { RecordedFunction, RecordedRun } from "./cli";
 
 type Row = RecordedRun["rows"][number];
@@ -50,7 +51,7 @@ export function hoverMarkdown(f: RecordedFunction, run: RecordedRun, showCommand
   return [
     `**${name}**, its first call in ${shortTest(run.test)}`,
     "",
-    "```python",
+    "```" + codeLanguageOf(f.path),
     fence([...(args.length ? args : ["(no arguments)"]), result].join("\n")),
     "```",
     "",

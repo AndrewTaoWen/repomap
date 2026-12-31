@@ -77,6 +77,61 @@ function shiftOneLine(map) {
   return { ...map, mappings: ";" + map.mappings };
 }
 
+/** Whether a statement only declares a function ('function f() {}', 'export function f() {}'): declaring it runs
+ *  none of its code, so its first line must not count as run when the module loads. */
+function isFunctionDeclaration(statement) {
+  if (statement.type === "FunctionDeclaration") return true;
+  return (statement.type === "ExportNamedDeclaration" || statement.type === "ExportDefaultDeclaration") &&
+    statement.declaration?.type === "FunctionDeclaration";
+}
+
+// Statements compilers add next to the code they compile. esbuild: '__name(fn, "fn")' (keepNames),
+// '__export(exports, {...})' and 'module.exports = __toCommonJS(...)'; tsc (ts-jest): 'exports.fn = fn;'. Their
+// source maps point at the function or export they belong to, so a line call for them would claim a function's
+// first line ran when the module loaded.
+const BOOKKEEPING = new Set(["__name", "__export", "__toCommonJS"]);
+
+/** Whether a statement is compiler bookkeeping, rather than code the project wrote. */
+function isCompilerBookkeeping(statement) {
+  if (statement.type !== "ExpressionStatement") return false;
+  let expression = statement.expression;
+
+  // 'exports.fn = fn': tsc exporting a declared function by name
+  if (expression.type === "AssignmentExpression" && expression.right.type === "Identifier" &&
+      expression.left.type === "MemberExpression" && expression.left.object.type === "Identifier" &&
+      expression.left.object.name === "exports") {
+    return true;
+  }
+
+  if (expression.type === "AssignmentExpression") expression = expression.right;
+  return expression.type === "CallExpression" && expression.callee.type === "Identifier" &&
+    BOOKKEEPING.has(expression.callee.name);
+}
+
+/** Whether a function is one of the getters a compiler writes when it turns ES exports into CommonJS: esbuild's
+ *  '__export(exports, { Cart: () => Cart })' (as tsx does for required files), or tsc's and Babel's
+ *  'Object.defineProperty(exports, "Cart", { enumerable: true, get: function () { return cart_1.Cart; } })' for a
+ *  re-export (as ts-jest does). Its source map points at the export, so without this check reading an export would
+ *  be recorded as a call. */
+function isExportGetter(functionPath) {
+  const property = functionPath.parentPath;
+  const object = property?.parentPath;
+  const call = object?.parentPath;
+  if (!(property?.isObjectProperty() && property.node.value === functionPath.node && object.isObjectExpression() &&
+        call?.isCallExpression())) {
+    return false;
+  }
+  const { callee, arguments: args } = call.node;
+
+  // esbuild: '__export(target, { name: () => name })'
+  if (callee.type === "Identifier" && callee.name === "__export") return args[1] === object.node;
+
+  // tsc and Babel CommonJS: 'Object.defineProperty(exports, "name", { enumerable: true, get: function () {...} })'
+  return callee.type === "MemberExpression" && callee.object.type === "Identifier" && callee.object.name === "Object" &&
+         callee.property.type === "Identifier" && callee.property.name === "defineProperty" &&
+         args[0]?.type === "Identifier" && args[0].name === "exports" && args[2] === object.node;
+}
+
 function recordingPlugin({ types: t }, original) {
   const recorder = () => t.identifier(GLOBAL);
 
@@ -93,7 +148,8 @@ function recordingPlugin({ types: t }, original) {
     const out = [];
     let last = null;
     for (const statement of statements) {
-      const marker = statement.type === "FunctionDeclaration" ? null : lineStatement(statement);
+      const marker = isFunctionDeclaration(statement) || isCompilerBookkeeping(statement)
+        ? null : lineStatement(statement);
       const key = marker && `${marker.expression.arguments[0].value}:${marker.expression.arguments[1].value}`;
       if (marker && key !== last) out.push(marker);
       if (marker) last = key;
@@ -119,6 +175,7 @@ function recordingPlugin({ types: t }, original) {
       },
       Function: {
         enter(functionPath) {
+          if (isExportGetter(functionPath)) return;
           const where = original(functionPath.node.loc?.start);
           if (!where) return;
           functionPath.setData("repomap:name", qualifiedName(functionPath, where.line));
@@ -136,7 +193,9 @@ function recordingPlugin({ types: t }, original) {
             for (const name of Object.keys(t.getBindingIdentifiers(param))) names.push(name);
           }
 
-          // the original body, now inside an arrow; an expression body gets its line call in front
+          // the original body, now inside an arrow that takes the parameters again: the recorder passes it the
+          // arguments, so 'repomap call --from' can hand it other values; an expression body gets its line call
+          // in front
           let inner;
           if (t.isBlockStatement(node.body)) {
             inner = node.body;
@@ -144,7 +203,7 @@ function recordingPlugin({ types: t }, original) {
             const marker = lineStatement(node.body);
             inner = marker ? t.sequenceExpression([marker.expression, node.body]) : node.body;
           }
-          const arrow = t.arrowFunctionExpression([], inner, node.async);
+          const arrow = t.arrowFunctionExpression(names.map(n => t.identifier(n)), inner, node.async);
           const call = t.callExpression(
             t.memberExpression(recorder(), t.identifier(node.async ? "callAsync" : "call")),
             [t.stringLiteral(key), t.numericLiteral(where.line), t.arrayExpression(names.map(n => t.stringLiteral(n))),

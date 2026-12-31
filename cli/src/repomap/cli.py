@@ -328,7 +328,7 @@ def check_source(m):
 def check_ran(raw, m=None):
     """Stop if the test runner could not run the tests (an import or collection error, a crash, bad usage). Failing
     tests are fine: they ran, so what they did is recorded."""
-    why = lang.for_recording(m or {}).could_not_run(raw["exit"], raw.get("output", ""))
+    why = lang.for_recording(m or {}).could_not_run(raw["exit"], raw.get("output", ""), m)
     if why is not None:
         sys.exit("Not refreshed: the tests could not run. The recording is unchanged.\n" + "\n".join(why))
 
@@ -603,7 +603,8 @@ def plan_javascript_record(a):
                           ("--part-size", getattr(a, "part_size", None))):
         if given:
             sys.exit(f"{option} only works with Python projects for now.")
-    adapter.vitest_entry(Path("."))  # stops early, with what to do, when Vitest isn't installed
+    runner = adapter.runner_named(a.runner)
+    runner.entry(Path("."))  # stops early, with what to do, when the runner isn't installed
 
     package = (a.package or "").rstrip("/") or adapter.guess_package()
     if not package:
@@ -618,6 +619,8 @@ def plan_javascript_record(a):
 def record(a):
     language = getattr(a, "language", None) or lang.detect()
     if language == lang.javascript.NAME:
+        # the runner from package.json; a recording names it, so refresh and impact use the same one
+        a.runner = lang.javascript.detect_runner() or lang.javascript.DEFAULT_RUNNER
         package, paths = plan_javascript_record(a)
         a.package = package
         a.python = lang.javascript.guess_interpreter()
@@ -664,6 +667,8 @@ def record_planned(a, language, package, paths):
                              repr_len=getattr(a, "repr_len", 300), trust_repr=getattr(a, "trust_repr", None) or []))
     if getattr(a, "steps_for", None):  # caps raised for single tests with 'flow run --steps'
         m["trace_opts"]["steps_for"] = a.steps_for
+    if getattr(a, "runner", None):  # JS only: the test runner, so refresh runs the tests the same way
+        m["runner"] = a.runner
     if getattr(a, "hide_tests", False):
         m["hide_tests"] = True
     if getattr(a, "pytest_args", None):  # kept, so refresh and graph update run the tests the same way
@@ -734,6 +739,24 @@ def old_source(m, path):
     return Path(path).read_text() if Path(path).exists() else ""
 
 
+def is_changed_test_file(m, path):
+    """Whether a changed file (repo-relative path) is one of the recorded tests' files rather than package code.
+    A file under a recorded test path counts, unless that test path holds the package itself: SymPy keeps its tests
+    in sympy/*/tests/ and has no tests/ folder, so the recording's test path is 'sympy', and every package file would
+    otherwise count as a test file (an edit then picked only the edited file's own tests, and refresh none). Inside
+    the package, only test code counts: a tests/, test/ or testing/ folder, test_*.py, *_test.py, conftest.py, or a
+    JavaScript *.test.* / *.spec.* file."""
+    from .graph import is_test_code
+    test_roots = tuple(p.split("::", 1)[0] for p in test_paths(m))
+    if not path.startswith(test_roots):
+        return False
+    package = m["package"].rstrip("/")
+    if not (path == package or path.startswith(package + "/")):
+        return True
+    name = path.rsplit("/", 1)[-1]
+    return is_test_code(path) or ".test." in name or ".spec." in name
+
+
 def changed_targets(m, rev):
     """{key "rel/file.py:Qual"} touched by the diff between the memory's snapshot (or REV) and the working tree,
     plus changed test files. Uses the recorded version of each file to find the functions."""
@@ -748,7 +771,7 @@ def changed_targets(m, rev):
         elif l.startswith("+++ ") and cur is None:
             cur = l[6:]
         elif l.startswith("@@") and cur:
-            if cur.startswith(tuple(p.split("::", 1)[0] for p in test_paths(m))):
+            if is_changed_test_file(m, cur):
                 test_files.add(cur)
                 continue
             if not lang.for_recording(m).is_source(Path(cur)) or not cur.startswith(m["package"]):
@@ -1403,7 +1426,7 @@ def ui_graph(fidx):
 
     static_edges = set()
     for src, dst, kind in db.execute("SELECT src, dst, kind FROM effective_arrows WHERE source = 'static' AND kind IN "
-                                     "('calls', 'calls_by_name', 'inherits')"):
+                                     "('calls', 'calls_by_name', 'inherits', 'renders')"):
         src_cell, dst_cell = cell(fidx, src), cell(fidx, dst)
         if src_cell is not None and dst_cell is not None and src_cell != dst_cell:
             static_edges.add((src_cell, dst_cell, kind))
@@ -1527,19 +1550,58 @@ def flow(a):
     else:
         for row in result["rows"]:
             phase = "setup " if result["call_seq"] is not None and row["seq"] < result["call_seq"] else ""
-            print(f"{row['seq'] + 1:4} {phase}{'  ' * row['depth']}{row['function'].split(':', 1)[1]}")
+            if row.get("kind") == "step":  # a test action (click, type): a heading for the rows after it
+                print(f"{row['seq'] + 1:4} {phase}{step_heading(row['info'])}")
+                continue
+            print(f"{row['seq'] + 1:4} {phase}{'  ' * row['depth']}{row['function'].split(':', 1)[1]}{step_note(row)}")
         if result["truncated"]:
             more = -(-result["steps"] // 1000) * 1000
             print(f"Cut short: the test made {result['steps']} calls and the recording kept the first "
                   f"{len(result['rows'])}. To keep them all: repomap flow run {shlex.quote(a.test)} --steps {more}")
 
 
+def step_heading(info):
+    """'type "SAVE10" into "Discount code"', 'click "Apply"': a test action as the test's reader would say it."""
+    action = info.get("action", "step")
+    text, target = info.get("text"), info.get("target")
+    if text is not None and target is not None:
+        return f'{action} {json.dumps(text)} into {json.dumps(target)}'
+    if target is not None:
+        return f"{action} {json.dumps(target)}"
+    return f"{action} {json.dumps(text)}" if text is not None else action
+
+
+def step_note(row):
+    """What a React row adds after the function name: '  render 2: state 2: null -> {...}', '  skipped: memo, same
+    props', '  effect'. Plain calls add nothing."""
+    kind, info = row.get("kind"), row.get("info") or {}
+    if kind == "step":
+        return ""
+    if kind == "render" and info.get("skipped"):
+        return f"  skipped: {info['skipped']}"
+    if kind == "render":
+        why = "; ".join(info.get("why") or [])
+        return f"  render {info.get('render', 1)}" + (f": {why}" if why else "")
+    if kind == "effect":
+        return "  effect"
+    return ""
+
+
+def unrecorded_memory():
+    """What 'call' and 'trace' need to know about a project that has no recording yet: its language, and for Python
+    the package and interpreter, for TypeScript/JavaScript the package and test runner."""
+    if lang.detect() == lang.javascript.NAME:
+        return dict(language=lang.javascript.NAME, package=lang.javascript.guess_package(), trace_opts={},
+                    runner=lang.javascript.detect_runner() or lang.javascript.DEFAULT_RUNNER,
+                    python=lang.javascript.guess_interpreter())
+    return dict(package=guess_package(), python=guess_python(), trace_opts={})
+
+
 def call(a):
     """'repomap call MODULE:EXPR': trace one function call with the values you give and save it as a run that the Flow
     view can follow (repomap.runs). Works before 'repomap record', and in a repo without tests."""
     from . import runs
-    memory = json.loads(MEM.read_text()) if MEM.exists() else \
-        dict(package=guess_package(), python=guess_python(), trace_opts={})
+    memory = json.loads(MEM.read_text()) if MEM.exists() else unrecorded_memory()
     if a.package:
         memory["package"] = a.package.rstrip("/")
     if a.test:
@@ -1561,13 +1623,34 @@ def call(a):
     return run
 
 
+def callables_command(a):
+    """'repomap callables FILE': the functions in a source file that 'repomap call' can call on their own, and the
+    call to offer for each. The VS Code extension asks this for its 'run with values' lenses, so each language's
+    rules live in the CLI (docs/typescript-design.md, D11). With --json it also gives every function's lines,
+    [start, end, name], nested ones included. With --stdin the text comes from standard input (an
+    editor's unsaved text); the file name still says the language."""
+    adapter = lang.for_file(a.file)
+    if not a.stdin and not Path(a.file).is_file():
+        sys.exit(f"repomap callables: no file {a.file}")
+    source = sys.stdin.read() if a.stdin else Path(a.file).read_text(errors="replace")
+    found = adapter.callables(source, a.file)
+    if a.json:
+        # every function's lines too, nested ones included, so the editor can find any recorded function's code
+        spans = [list(span) for span in functions(source, a.file)]
+        print(json.dumps({"language": adapter.NAME, "file": a.file, "callables": found, "functions": spans}))
+        return found
+    for callable_ in found:
+        name = f"{callable_['className']}.{callable_['name']}" if callable_.get("className") else callable_["name"]
+        print(f"{callable_['start']:5}  {name}: {callable_['template']}")
+    return found
+
+
 def trace_command(a):
-    """'repomap trace -- CMD': trace a Python command or script and save it as a run for the Flow view
-    (repomap.runs)."""
+    """'repomap trace -- CMD': trace a Python command or script, or a Node program in a TypeScript/JavaScript
+    project, and save it as a run for the Flow view (repomap.runs)."""
     import shlex
     from . import runs
-    memory = json.loads(MEM.read_text()) if MEM.exists() else \
-        dict(package=guess_package(), python=guess_python(), trace_opts={})
+    memory = json.loads(MEM.read_text()) if MEM.exists() else unrecorded_memory()
     if a.package:
         memory["package"] = a.package.rstrip("/")
     memory["trace_opts"] = {**memory.get("trace_opts", {}), "steps": a.steps}
@@ -1691,7 +1774,7 @@ def main():
     r.add_argument("--package", default=None, help="the folder with your code, e.g. src/mypkg (default: the "
                    "package your tests import)")
     r.add_argument("--language", choices=sorted(lang.ADAPTERS), default=None,
-                   help="the language the tests are in (default: javascript for a Vitest project with package.json "
+                   help="the language the tests are in (default: javascript for a Vitest, Jest, Mocha or node:test project with package.json "
                         "and no Python project files, else python)")
     r.add_argument("--tests", nargs="+", default=None, metavar="PATH",
                    help="test folders, files or node ids to run (default: tests/ if there is one, else what pytest finds)")
@@ -1764,21 +1847,29 @@ def main():
     fl.add_argument("--json", action="store_true")
     c = sub.add_parser("call", help="trace one function call with values you give, to follow in the Flow view")
     c.add_argument("expression", nargs="?", help="MODULE:EXPRESSION, e.g. \"taskboard.forms:parse_due('next week', "
-                   "date(2026, 11, 25))\"")
+                   "date(2026, 11, 25))\"; in a TypeScript/JavaScript project FILE:EXPRESSION, e.g. "
+                   "\"src/shop/money.ts:roundCents(1.005)\"")
     c.add_argument("--package", default=None, help="the package to trace (default: the recorded one, or a guess)")
     c.add_argument("--json", action="store_true")
     c.add_argument("--from", dest="test", metavar="TEST", help="re-run this recorded test up to a call of --function, "
                    "and use your values there instead of the test's")
-    c.add_argument("--function", metavar="KEY", help="with --from: the function, e.g. taskboard/forms.py:parse_due")
+    c.add_argument("--function", metavar="KEY", help="with --from: the function, e.g. taskboard/forms.py:parse_due "
+                   "or shopkit/cart.ts:Cart.add")
     c.add_argument("--nth", type=int, default=1, help="with --from: which of its calls in that test (default 1)")
     c.add_argument("--set", action="append", default=[], metavar="NAME=EXPR", help="with --from: a value to use "
                    "instead of the test's; may be repeated. The others stay the test's own objects")
-    t = sub.add_parser("trace", help="trace a Python command or script, to follow in the Flow view")
+    t = sub.add_parser("trace", help="trace a Python command or script, or a Node program, to follow in the Flow view")
     t.add_argument("command", nargs=argparse.REMAINDER, help="after '--': python script.py ARGS, python -m MODULE "
-                   "ARGS, or an installed Python command")
+                   "ARGS, or an installed Python command; in a TypeScript/JavaScript project node script.js ARGS or "
+                   "npx tsx script.ts ARGS")
     t.add_argument("--steps", type=int, default=2000, help="calls kept, in order (default 2000)")
     t.add_argument("--package", default=None, help="the package to trace (default: the recorded one, or a guess)")
     t.add_argument("--json", action="store_true")
+    k = sub.add_parser("callables", help="list the functions in a file that 'repomap call' can call, and the call "
+                       "to offer for each")
+    k.add_argument("file", help="a source file (.py, .ts, .js...)")
+    k.add_argument("--stdin", action="store_true", help="read the file's text from standard input")
+    k.add_argument("--json", action="store_true")
     v = sub.add_parser("serve")
     v.add_argument("--port", type=int, default=8765)
     v.add_argument("--host", default="127.0.0.1")
@@ -1800,6 +1891,8 @@ def main():
         flow(a)
     elif a.cmd == "call":
         call(a)
+    elif a.cmd == "callables":
+        callables_command(a)
     elif a.cmd == "trace":
         a.command = a.command[1:] if a.command[:1] == ["--"] else a.command
         trace_command(a)

@@ -1,5 +1,6 @@
 import * as assert from "assert";
 import type { RecordedFunction, RecordedRun } from "../src/cli";
+import { callablesIn } from "../src/calls";
 import { FORM_QUESTIONS, FormSources, Forms } from "../src/forms";
 
 const BOARD = `class Board:
@@ -29,6 +30,7 @@ function setup(change: Partial<FormSources> = {}) {
   const forms = new Forms({
     files: async () => ["src/game/board.py", "src/game/util.py", "tests/test_x.py", "src/game/test_y.py", "conftest.py"],
     read: async file => file === "src/game/board.py" ? BOARD : file === "src/game/util.py" ? "def other(a):\n    pass\n" : "def helper():\n    pass\n",
+    callables: async (_file, text) => callablesIn(text),
     functions: async () => FUNCTIONS, run: async () => RUN, call, callFrom: call, show: async name => { did.push(name); },
     memory: { get: <T>(key: string, fallback: T) => (kept.get(key) as T) ?? fallback, update: async (key, v) => { kept.set(key, v); } }, ...change });
   return { forms, did };
@@ -40,6 +42,14 @@ describe("the test form's questions", () => {
     const calls = await setup().forms.answer({ type: "testCalls", test: TEST }) as Array<{ key: string; nth: number; row: number; label: string; note: string }>;
     assert.deepStrictEqual(calls.map(c => [c.label, c.nth, c.row]), [["Board.drop, call 1 of 2", 1, 1], ["other", 1, 3], ["Board.drop, call 2 of 2", 2, 4]]);
     assert.strictEqual(calls[0].note, "(column=2, piece='X') returned None");
+  });
+  it("leaves out renders React skipped, which ran nothing and can't be run again", async () => {
+    // a memo component's skipped render has a row of its own; counting it would make 'call 2' point past the end
+    const ROW = "ui/Row.tsx:Row";
+    const render = (info: object) => ({ ...row(ROW, { item: value("1") }), kind: "render" as const, info });
+    const run: RecordedRun = { ...RUN, rows: [render({ render: 1 }), render({ skipped: "memo, same props" }), render({ render: 2 })] };
+    const calls = await setup({ run: async () => run }).forms.answer({ type: "testCalls", test: TEST }) as Array<{ label: string; row: number }>;
+    assert.deepStrictEqual(calls.map(c => [c.label, c.row]), [["Row, call 1 of 2", 0], ["Row, call 2 of 2", 2]]);
   });
   it("gives a call's fields, with what is kept when a value can't be typed", async () => {
     const { forms } = setup();
@@ -110,3 +120,22 @@ describe("the function form's questions", () => {
 });
 
 it("lists every form question, so the panel passes each of them on", () => assert.strictEqual(FORM_QUESTIONS.size, 8));
+
+describe("the function form in a TypeScript project", () => {
+  // what the CLI answers for the project's one TypeScript file; the test file next to it is left out
+  const ADD = { name: "add", className: "Cart", line: 11, start: 12, end: 17, receiver: "this" as const, language: "javascript" as const,
+    args: [{ name: "sku", kind: "any" as const }, { name: "qty", default: "1", kind: "any" as const }], params: ["sku", "qty"],
+    template: "new Cart(catalog).add(sku, qty)" };
+  const ts = () => setup({ files: async () => ["src/shop/cart.ts", "src/shop/cart.test.ts"], read: async () => "",
+                           callables: async file => file === "src/shop/cart.ts" ? [ADD] : [{ ...ADD, name: "helper" }] });
+
+  it("lists the functions the CLI found, from source files only", async () => {
+    const found = await ts().forms.answer({ type: "callables" }) as Array<{ file: string; name: string }>;
+    assert.deepStrictEqual(found.map(f => [f.file, f.name]), [["src/shop/cart.ts", "Cart.add"]]);
+  });
+  it("makes the call from the answers, the JavaScript way", async () => {
+    const made = await ts().forms.answer({ type: "callText", file: "src/shop/cart.ts", name: "Cart.add",
+      values: { this: "new Cart(new Catalog())", sku: '"pen"' } });
+    assert.deepStrictEqual(made, { call: '(new Cart(new Catalog())).add("pen")' });
+  });
+});

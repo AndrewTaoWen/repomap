@@ -131,7 +131,9 @@ def traced_reach(db):
     """unit -> distinct units that ran underneath it, over every recorded test's call tree."""
     reach = defaultdict(set)
     rows_by_test = defaultdict(list)
+    # step rows (a test's clicks and typing) are headings, not code: they are left out
     for test, seq, parent, function in db.execute("SELECT test, seq, parent_seq, function FROM test_calls "
+                                                  "WHERE kind != 'step' "
                                                   "ORDER BY test, seq"):
         rows_by_test[test].append((seq, parent, unit(function)))
     for rows in rows_by_test.values():
@@ -237,7 +239,8 @@ def metrics(db, memory=None, since=DEFAULT_SINCE, cwd="."):
         if ":" in src and unit(src) != unit(dst):
             references[unit(dst)].add(unit(src))
     from_tests = defaultdict(set)
-    for test, function in db.execute("SELECT DISTINCT test, function FROM test_calls WHERE parent_seq IS NULL"):
+    for test, function in db.execute("SELECT DISTINCT test, function FROM test_calls WHERE parent_seq IS NULL "
+                                     "AND kind != 'step'"):
         references[unit(function)].add(test)
         from_tests[unit(function)].add(test)
     tests = defaultdict(set)

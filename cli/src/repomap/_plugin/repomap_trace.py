@@ -277,8 +277,11 @@ class Recorder:
         self.line_keys = {}  # (file, line) -> its "rel/file.py:line" key, made once
         self.funcs = {}
         self.lines = None
-        self.calls = defaultdict(int)
-        self.mine = {}
+        self.calls = defaultdict(int)  # function key -> calls in the running test, for the cap on stored values
+        # id(code) -> (code, is it the package's, its "rel/file.py:Qual" key). Looked up on every call, so it is keyed
+        # by id: hashing a code object hashes its bytecode, and that plus os.path.relpath made SymPy's tests record
+        # about 3 times slower. The code object is kept in the entry so its id can't be reused by another one.
+        self.code_info = {}
         self.edges = set()
         self.shared = defaultdict(set)  # (fixture name, baseid) -> lines its setup ran
         self.uses = {}  # nodeid -> shared fixtures the test depends on
@@ -295,17 +298,24 @@ class Recorder:
         self.running_at_yield = {}  # id(frame) -> RUNNING's value for a paused generator or coroutine
         self.importing = False  # while pytest imports a test file: only lines inside functions are kept
 
+    def info(self, code):
+        """(code, is_mine, key) for a code object, worked out once. Keyed by the object itself (its id), not by what
+        it compares equal to: an empty __init__.py in another library equals the package's own."""
+        found = self.code_info.get(id(code))
+        if found is None or found[0] is not code:
+            is_package_code = code.co_filename.startswith(ROOT)
+            key = f"{os.path.relpath(code.co_filename, BASE)}:{code.co_qualname}" if is_package_code else None
+            found = self.code_info[id(code)] = (code, is_package_code, key)
+        return found
+
     def is_mine(self, code):
-        # keyed by file too: code objects compare by their contents, not their file, so an empty __init__.py in
-        # another library equals the package's own and would otherwise be counted as the package's
-        where = (code.co_filename, code)
-        r = self.mine.get(where)
-        if r is None:
-            r = self.mine[where] = code.co_filename.startswith(ROOT)
-        return r
+        return self.info(code)[1]
 
     def key(self, code):
-        return f"{os.path.relpath(code.co_filename, BASE)}:{code.co_qualname}"
+        key = self.info(code)[2]
+        if key is None:  # not the package's code (a test, say): made each time, as these are rarely asked for
+            key = f"{os.path.relpath(code.co_filename, BASE)}:{code.co_qualname}"
+        return key
 
     def func(self, code):
         k = self.key(code)
@@ -331,15 +341,16 @@ class Recorder:
         return mon.DISABLE
 
     def on_start(self, code, offset):
-        if not self.is_mine(code):
+        _, is_package_code, key = self.info(code)
+        if not is_package_code:
             return mon.DISABLE
         f = self.func(code)
         f["calls"] += 1
-        self.calls[code] += 1
+        self.calls[key] += 1
         frame = sys._getframe(1)
         caller, handed_by = self.caller_of(frame)
         if EDGES and caller:
-            self.edges.add((caller, self.key(code)))
+            self.edges.add((caller, key))
         names = code.co_varnames[:code.co_argcount + code.co_kwonlyargcount
                                   + bool(code.co_flags & 4) + bool(code.co_flags & 8)]
         # a generator expression is a new generator each time it is reached, so one in a loop would fill the recording;
@@ -349,8 +360,8 @@ class Recorder:
             if self.rows is not None:
                 seq, depth = self.push(code, frame, names, handed_by)
             self.running_before[id(frame)] = RUNNING.get()
-            RUNNING.set((self.key(code), seq, depth))
-        if self.calls[code] > SAMPLES:
+            RUNNING.set((key, seq, depth))
+        if self.calls[key] > SAMPLES:
             return
         for n in names:
             if n in ("self", "cls"):
@@ -477,11 +488,11 @@ class Recorder:
         self.restore_running(sys._getframe(1))
         if self.rows is not None:
             self.pop(code, value)
-        if self.calls[code] <= SAMPLES:
+        if self.calls[self.key(code)] <= SAMPLES:
             note(self.func(code)["returns"], value)
 
     def on_raise(self, code, offset, exc):
-        if self.is_mine(code) and self.calls[code] <= SAMPLES:
+        if self.is_mine(code) and self.calls[self.key(code)] <= SAMPLES:
             self.func(code)["raises"][type(exc).__name__] += 1
 
     def start(self):
