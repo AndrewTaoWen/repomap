@@ -188,3 +188,16 @@ def test_a_change_to_a_child_component_reaches_the_component_that_renders_it(rec
     result = graph.impact(db, {"shop-ui/LineItem.tsx:LineItem"})
     page = next(item for item in result["downstream"] if item["key"] == "shop-ui/CartPage.tsx:CartPage")
     assert page["via"] == "shop-ui/LineItem.tsx:LineItem" and page["source"] == "static"
+
+
+def test_call_from_counts_only_renders_that_ran(recorded):
+    """After 'Remove Mug' memo skips the Tea row: that row ran nothing, so it isn't a call 'call --from' can pick.
+    LineItem really ran twice in that test (Mug, Tea), and the second can be run again with another item."""
+    test = "tests/CartPage.test.tsx::Cart::removing an item saves the smaller cart"
+    args = ["call", "--from", test, "--function", "shop-ui/LineItem.tsx:LineItem"]
+    result = json.loads(repomap(recorded, *args, "--nth", "2", "--set", "item={ ...item, name: 'Cocoa' }", "--json"))
+    assert "Cocoa" in json.dumps(result), result
+
+    refused = subprocess.run([sys.executable, "-m", "repomap", *args, "--nth", "3"], cwd=recorded, capture_output=True,
+                             text=True, env={"PYTHONPATH": str(CLI / "src"), "PATH": os.environ["PATH"]})
+    assert refused.returncode != 0 and "has 2 recorded calls" in refused.stderr

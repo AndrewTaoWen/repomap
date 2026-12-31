@@ -277,7 +277,8 @@ def call_from_test(test, key, nth, sets, memory, calls, trace):
     recorded = calls.get(test)
     if recorded is None:
         sys.exit(f"repomap call: no recorded test {test}. See 'repomap flow tests'.")
-    seqs = [row[0] for row in recorded["rows"] if row[3] == key]
+    # a render React skipped (memo) has a row but ran nothing: it isn't a call to count
+    seqs = [row[0] for row in recorded["rows"] if row[3] == key and not (row[7:] and (row[7] or {}).get("skipped"))]
     if not 1 <= nth <= len(seqs):
         sys.exit(f"repomap call: {test} has {len(seqs)} recorded calls of {key}, so there is no call {nth}.")
     # count within the part of the test the call is in: a shared fixture may run in this test now and not when recording

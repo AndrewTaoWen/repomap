@@ -43,6 +43,14 @@ describe("the test form's questions", () => {
     assert.deepStrictEqual(calls.map(c => [c.label, c.nth, c.row]), [["Board.drop, call 1 of 2", 1, 1], ["other", 1, 3], ["Board.drop, call 2 of 2", 2, 4]]);
     assert.strictEqual(calls[0].note, "(column=2, piece='X') returned None");
   });
+  it("leaves out renders React skipped, which ran nothing and can't be run again", async () => {
+    // a memo component's skipped render has a row of its own; counting it would make 'call 2' point past the end
+    const ROW = "ui/Row.tsx:Row";
+    const render = (info: object) => ({ ...row(ROW, { item: value("1") }), kind: "render" as const, info });
+    const run: RecordedRun = { ...RUN, rows: [render({ render: 1 }), render({ skipped: "memo, same props" }), render({ render: 2 })] };
+    const calls = await setup({ run: async () => run }).forms.answer({ type: "testCalls", test: TEST }) as Array<{ label: string; row: number }>;
+    assert.deepStrictEqual(calls.map(c => [c.label, c.row]), [["Row, call 1 of 2", 0], ["Row, call 2 of 2", 2]]);
+  });
   it("gives a call's fields, with what is kept when a value can't be typed", async () => {
     const { forms } = setup();
     const fields = async (key: string, nth: number) => (await forms.answer({ type: "testFields", test: TEST, key, nth }) as Array<{ name: string; value: string; keep: string }>).map(f => [f.name, f.value, f.keep]);

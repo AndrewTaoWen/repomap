@@ -21,6 +21,9 @@ export interface RecordedRun {
     args: Record<string, { type: string; repr: string | null }> | null;
     ret: { type: string; repr: string | null } | null;
     raised: string | null;
+    /** React rows: 'render' (info: render count, why, state, or skipped), 'effect', or 'step' (a test action) */
+    kind?: "render" | "effect" | "step";
+    info?: { render?: number; why?: string[]; skipped?: string; action?: string; target?: string; text?: string };
   }>;
 }
 

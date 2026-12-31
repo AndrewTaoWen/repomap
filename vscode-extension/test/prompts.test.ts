@@ -41,3 +41,13 @@ describe("starting from a test", () => {
     assert.deepStrictEqual(questionsFrom(add).map(q => [q.name, q.value, q.keep]), [["store", "", "<Store>"], ["title", "'a'", "'a'"]]);
   });
 });
+
+describe("callsOf on a React test", () => {
+  it("leaves out renders React skipped, so 'call 2' is the second time the component really ran", () => {
+    const row = (seq: number, info?: object) => ({ seq, depth: 1, parent_seq: null, function: "ui/Row.tsx:Row",
+      args: { id: { type: "number", repr: String(seq) } }, ret: null, raised: null, ...(info ? { kind: "render" as const, info } : {}) });
+    const run = { test: "t", steps: 3, truncated: false, call_seq: null, teardown_seq: null,
+                  rows: [row(0, { render: 1 }), row(1, { skipped: "memo, same props" }), row(2, { render: 2 })] };
+    assert.deepStrictEqual(callsOf(run, "ui/Row.tsx:Row").map(call => call.row.seq), [0, 2]);
+  });
+});
